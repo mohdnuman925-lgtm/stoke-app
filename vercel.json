@@ -3,6 +3,14 @@
   "cleanUrls": false,
   "rewrites": [
     {
+      "source": "/api/payments/webhook",
+      "destination": "/api/payments-webhook"
+    },
+    {
+      "source": "/api/payments/:action",
+      "destination": "/api/payments?action=:action"
+    },
+    {
       "source": "/download",
       "destination": "/download.html"
     },

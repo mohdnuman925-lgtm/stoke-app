@@ -53,6 +53,12 @@ import analyzeMealHandler from './api/analyze-meal.js';
 import visionStatusHandler from './api/vision/status.js';
 import coachHandler from './api/coach.js';
 import nutritionHandler from './api/nutrition.js';
+import paymentsHandler from './api/payments.js';
+import paymentsWebhookHandler from './api/payments-webhook.js';
+
+const paymentMode = String(process.env.PAYMENT_MODE || 'test').toLowerCase();
+const rzKey = String(process.env.RAZORPAY_KEY_ID || '').trim();
+console.log(` [STARTUP CHECK] Payments Gateway: mode=${paymentMode} | razorpayKey=${rzKey && !rzKey.includes('your_') ? (rzKey.slice(0, 12) + '...') : 'Not configured (configure .env.local)'}`);
 
 // ---------------------------------------------------------------------------
 // 3. SECURITY & MIME POLICY
@@ -133,7 +139,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, HEAD');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Razorpay-Signature, X-Idempotency-Key');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('X-XSS-Protection', '1; mode=block');
@@ -199,6 +205,62 @@ const server = http.createServer(async (req, res) => {
       // Parse query string from req.url
       req.url = req.url; // keep full URL with query string for handler
       return nutritionHandler(req, res);
+    }
+
+    // -----------------------------------------------------------------------
+    // ROUTE: /api/payments/webhook & /api/payments/:action
+    // -----------------------------------------------------------------------
+    if (rawUrl === '/api/payments/webhook' || rawUrl === '/api/payments-webhook') {
+      createServerlessAdapter(req, res);
+      let rawBody = '';
+      let tooLarge = false;
+      req.on('data', chunk => {
+        if (tooLarge) return;
+        rawBody += chunk.toString('utf8');
+        if (rawBody.length > 1024 * 1024) {
+          tooLarge = true;
+          res.statusCode = 413;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ success: false, error: 'Webhook payload exceeds 1MB limit.' }));
+          if (req.pause) req.pause();
+        }
+      });
+      req.on('end', async () => {
+        if (tooLarge) return;
+        req.rawBody = rawBody;
+        await paymentsWebhookHandler(req, res);
+      });
+      return;
+    }
+
+    if (rawUrl === '/api/payments' || rawUrl.startsWith('/api/payments/')) {
+      createServerlessAdapter(req, res);
+      if (req.method === 'GET') {
+        return paymentsHandler(req, res);
+      }
+      let bodyData = '';
+      let bodyTooLarge = false;
+      req.on('data', chunk => {
+        if (bodyTooLarge) return;
+        bodyData += chunk.toString('utf8');
+        if (bodyData.length > 256 * 1024) {
+          bodyTooLarge = true;
+          res.statusCode = 413;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ success: false, error: 'Payment payload exceeds limit.' }));
+          if (req.pause) req.pause();
+        }
+      });
+      req.on('end', async () => {
+        if (bodyTooLarge) return;
+        try {
+          req.body = bodyData ? JSON.parse(bodyData) : {};
+        } catch {
+          req.body = {};
+        }
+        await paymentsHandler(req, res);
+      });
+      return;
     }
 
     // -----------------------------------------------------------------------

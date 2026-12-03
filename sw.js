@@ -1,5 +1,5 @@
 // STOKE Service Worker (v1.3.5) - High performance offline shell cache with 95% transparent nav bar
-const CACHE_NAME = 'stoke-shell-v36';
+const CACHE_NAME = 'stoke-shell-v37';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,8 @@ const CORE_ASSETS = [
   './babel.min.js',
   './supabase.min.js',
   './supabase_client.js',
+  './payment_client.js',
+  './payment_ui.js',
   './exercise_database.js',
   './exercise_youtube_database.js',
   './leaflet.css',

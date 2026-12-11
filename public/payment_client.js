@@ -383,7 +383,8 @@
           order_id: order.providerOrderId,
           prefill: {
             name: prefill?.name || profile?.name || 'Athlete',
-            email: prefill?.email || profile?.email || ''
+            email: prefill?.email || profile?.email || '',
+            contact: prefill?.contact || profile?.phone || ''
           },
           notes: {
             plan_id: order.planId,

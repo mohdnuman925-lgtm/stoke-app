@@ -452,7 +452,7 @@ function dbOnAuthStateChange(callback) {
       if (session?.user) {
         writeDbTable(DB_KEYS.SESSION, session);
         if (typeof localStorage !== "undefined") {
-          localStorage.setItem("stoke_userPhone", session.user.email || "");
+          localStorage.setItem("stoke_userPhone", session.user.email || session.user.phone || "");
           localStorage.setItem("stoke_current_user_id", session.user.id);
         }
       } else if (event === "SIGNED_OUT") {
@@ -557,7 +557,7 @@ async function ensureAuthenticatedSession() {
               writeDbTable(DB_KEYS.SESSION, data.session);
               if (typeof localStorage !== "undefined") {
                 localStorage.setItem("stoke_current_user_id", data.session.user.id);
-                localStorage.setItem("stoke_userPhone", data.session.user.email || "");
+                localStorage.setItem("stoke_userPhone", data.session.user.email || data.session.user.phone || "");
               }
               // Safely clean URL hash AFTER the session is confirmed in the Supabase client
               try {
@@ -740,6 +740,145 @@ async function dbSignIn(email, password) {
     }
   }
   return { data: null, error: new Error("Supabase client not initialized") };
+}
+
+function normalizePhoneNumber(phoneInput = "", countryCode = "+91") {
+  const raw = String(phoneInput || "").trim().replace(/[\s\-().]/g, "");
+  if (!raw) return "";
+  let cc = String(countryCode || "+91").trim().replace(/[^\d+]/g, "");
+  if (cc && !cc.startsWith("+")) cc = "+" + cc;
+
+  if (raw.startsWith("+")) {
+    const cleaned = "+" + raw.slice(1).replace(/\D/g, "");
+    return /^\+[1-9]\d{7,14}$/.test(cleaned) ? cleaned : "";
+  }
+  let digits = raw.replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("0") && digits.length >= 10) {
+    digits = digits.replace(/^0+/, "");
+  }
+  const combined = (cc || "+91") + digits;
+  return /^\+[1-9]\d{7,14}$/.test(combined) ? combined : "";
+}
+
+async function dbSendPhoneOtp(phoneInput, countryCode = "+91", userProfile = null) {
+  const e164 = normalizePhoneNumber(phoneInput, countryCode);
+  if (!e164) {
+    return {
+      data: null,
+      error: new Error("Please enter a valid mobile number (e.g. 9876543210 or +919876543210)."),
+      phone: ""
+    };
+  }
+
+  const rateCheck = checkAuthRateLimit("otp_send_" + e164, 5, 5 * 60 * 1000);
+  if (!rateCheck.allowed) {
+    return {
+      data: null,
+      error: new Error(`Too many OTP requests. Please wait ${rateCheck.retryAfterSeconds} seconds before requesting another code.`),
+      throttled: true,
+      retryAfterSeconds: rateCheck.retryAfterSeconds,
+      phone: e164
+    };
+  }
+
+  const sb = getSupabaseClient();
+  if (!sb?.auth?.signInWithOtp) {
+    return { data: null, error: new Error("Supabase authentication client is not initialized."), phone: e164 };
+  }
+
+  try {
+    const otpPayload = {
+      phone: e164,
+      options: {
+        channel: "sms",
+        shouldCreateUser: true
+      }
+    };
+    if (userProfile && typeof userProfile === "object") {
+      otpPayload.options.data = {
+        phone: e164,
+        name: sanitizeInput(userProfile.name || "Athlete")
+      };
+    }
+    const { data, error } = await sb.auth.signInWithOtp(otpPayload);
+    if (error) {
+      recordFailedAttempt("otp_send_" + e164, 5 * 60 * 1000);
+      const msg = String(error.message || "").toLowerCase();
+      const needsProviderSetup =
+        msg.includes("phone logins are disabled") ||
+        msg.includes("unsupported phone provider") ||
+        msg.includes("sms provider") ||
+        msg.includes("twilio");
+      return {
+        data: null,
+        error,
+        needsProviderSetup,
+        phone: e164
+      };
+    }
+    return { data, error: null, phone: e164 };
+  } catch (err) {
+    recordFailedAttempt("otp_send_" + e164, 5 * 60 * 1000);
+    return { data: null, error: err, phone: e164 };
+  }
+}
+
+async function dbVerifyPhoneOtp(phoneInput, otpCode, countryCode = "+91") {
+  const e164 = normalizePhoneNumber(phoneInput, countryCode);
+  const cleanToken = String(otpCode || "").trim().replace(/\D/g, "");
+  if (!e164) {
+    return { data: null, error: new Error("Invalid phone number.") };
+  }
+  if (!/^\d{4,8}$/.test(cleanToken)) {
+    return { data: null, error: new Error("Please enter the 6-digit verification code sent to your phone.") };
+  }
+
+  const rateCheck = checkAuthRateLimit("otp_verify_" + e164, 6, 15 * 60 * 1000);
+  if (!rateCheck.allowed) {
+    return {
+      data: null,
+      error: new Error(`Too many incorrect OTP attempts. Please wait ${rateCheck.retryAfterSeconds} seconds.`),
+      throttled: true,
+      retryAfterSeconds: rateCheck.retryAfterSeconds
+    };
+  }
+
+  const sb = getSupabaseClient();
+  if (!sb?.auth?.verifyOtp) {
+    return { data: null, error: new Error("Supabase authentication client is not initialized.") };
+  }
+
+  try {
+    const { data, error } = await sb.auth.verifyOtp({
+      phone: e164,
+      token: cleanToken,
+      type: "sms"
+    });
+    if (error) {
+      recordFailedAttempt("otp_verify_" + e164, 15 * 60 * 1000);
+      return {
+        data: null,
+        error: new Error(error.message || "Invalid or expired OTP code. Please check the code and try again.")
+      };
+    }
+    if (data?.session && data?.user) {
+      resetFailedAttempts("otp_verify_" + e164);
+      resetFailedAttempts("otp_send_" + e164);
+      writeDbTable(DB_KEYS.SESSION, data.session);
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem("stoke_authed", "true");
+        localStorage.setItem("stoke_userPhone", data.user.phone || e164 || data.user.email || "");
+        localStorage.setItem("stoke_current_user_id", data.user.id);
+      }
+      notifyAuthChange("SIGNED_IN", data.session);
+      return { data, error: null, phone: e164 };
+    }
+    return { data: null, error: new Error("Verification did not return an active session. Please request a new OTP.") };
+  } catch (err) {
+    recordFailedAttempt("otp_verify_" + e164, 15 * 60 * 1000);
+    return { data: null, error: new Error(err?.message || "Failed to verify OTP code.") };
+  }
 }
 
 async function dbSignOut() {
@@ -1263,7 +1402,9 @@ async function dbSaveProfile(userId, profileData = {}) {
       localStorage.setItem("stoke_profile", JSON.stringify(mapped));
       localStorage.setItem("stoke_authed", "true");
       localStorage.setItem("stoke_current_user_id", actualId);
-      if (dbPayload.email) localStorage.setItem("stoke_userPhone", dbPayload.email);
+      if (dbPayload.email || session?.user?.phone) {
+        localStorage.setItem("stoke_userPhone", dbPayload.email || session?.user?.phone);
+      }
     }
 
     const profiles = readDbTable(DB_KEYS.PROFILES, {});
@@ -2387,6 +2528,9 @@ if (typeof window !== "undefined") {
   window.dbGetUser = dbGetUser;
   window.dbSignUp = dbSignUp;
   window.dbSignIn = dbSignIn;
+  window.normalizePhoneNumber = normalizePhoneNumber;
+  window.dbSendPhoneOtp = dbSendPhoneOtp;
+  window.dbVerifyPhoneOtp = dbVerifyPhoneOtp;
   window.dbSignOut = dbSignOut;
   window.dbDeleteAccount = dbDeleteAccount;
   window.dbResetPassword = dbResetPassword;

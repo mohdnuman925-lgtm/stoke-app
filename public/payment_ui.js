@@ -286,7 +286,11 @@
       payApi.startCheckout({
         planId: targetPlan.id,
         idempotencyKey: idempotencyKey,
-        profile: { name: profile.name, email: (currentUser && currentUser.email) || '' },
+        profile: {
+          name: profile.name,
+          email: (currentUser && currentUser.email) || '',
+          contact: (currentUser && currentUser.phone) || ''
+        },
         onStatusChange: function (_stage, msg) {
           if (msg) setStatusMsg(msg);
         },
@@ -542,7 +546,7 @@
 
         // Auth requirement notice if demo/signed out
         (!currentUser || !currentUser.id || String(currentUser.id).indexOf('demo-') === 0) && e('div', { style: { background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 12, padding: '10px 12px', fontSize: 11.5, color: 'var(--text-secondary)' } },
-          'Sign in with a verified Supabase email or Google account before completing a payment. Demo sessions cannot hold real paid entitlements.'
+          'Sign in with a verified Supabase email, phone OTP, or Google account before completing a payment. Demo sessions cannot hold real paid entitlements.'
         ),
 
         // Plan Cards (Free + Paid)

@@ -1,10 +1,11 @@
 /**
  * STOKE FITNESS APP — THEME-MATCHED AURORA & STARFIELD AMBIENT ENGINE
- * - Adapts automatically to Light (#248A3D / #34C759 / #21865B / #EAF6EE) and
+ * - Adapts automatically to Light (#248A3D / #34C759 / #2ED4BF / #3678F5) and
  *   Dark (#237547 / #D9FF72 / #30D158 / #7041B5 / #000000) Stoke themes.
- * - Combines GPU-composited Aurora light curtains (transform3d) with a
- *   battery-friendly capped-DPR (~30fps) HTML5 Canvas wave + star/particle field.
- * - Respects prefers-reduced-motion and pauses automatically when hidden.
+ * - Renders silk multi-pass feathered Aurora waves, vertical light curtains,
+ *   4-point twinkling sparkle stars, and drifting luminous stardust particles
+ *   over GPU-composited transform3d ambient layers (~30fps, capped DPR <= 1.5).
+ * - Respects prefers-reduced-motion and pauses automatically when tab is hidden.
  */
 (function (global) {
   'use strict';
@@ -16,9 +17,54 @@
   var DARK_THEME = {
     isDark: true,
     waves: [
-      { baseY: 0.22, amp: 0.095, freq: 1.65, speed: 0.36, thickness: 0.34, cEdge: 'rgba(35, 117, 71, 0)', cMid: 'rgba(35, 117, 71, 0.34)', cCore: 'rgba(48, 209, 88, 0.42)' },
-      { baseY: 0.46, amp: 0.085, freq: 2.15, speed: -0.28, thickness: 0.30, cEdge: 'rgba(217, 255, 114, 0)', cMid: 'rgba(33, 134, 91, 0.28)', cCore: 'rgba(217, 255, 114, 0.22)' },
-      { baseY: 0.74, amp: 0.080, freq: 1.45, speed: 0.24, thickness: 0.32, cEdge: 'rgba(112, 65, 181, 0)', cMid: 'rgba(112, 65, 181, 0.26)', cCore: 'rgba(48, 209, 88, 0.20)' }
+      {
+        baseY: 0.22,
+        amp: 0.085,
+        freq: 1.55,
+        speed: 0.92,
+        phase: 0.4,
+        thickness: 0.28,
+        alpha: 0.92,
+        stops: [
+          [0, 'rgba(35, 117, 71, 0.95)'],
+          [0.34, 'rgba(48, 209, 88, 0.95)'],
+          [0.68, 'rgba(217, 255, 114, 0.90)'],
+          [1, 'rgba(46, 212, 191, 0.92)']
+        ],
+        rayColor: '48, 209, 88'
+      },
+      {
+        baseY: 0.49,
+        amp: 0.095,
+        freq: 1.95,
+        speed: -0.74,
+        phase: 1.9,
+        thickness: 0.25,
+        alpha: 0.78,
+        stops: [
+          [0, 'rgba(217, 255, 114, 0.85)'],
+          [0.38, 'rgba(33, 134, 91, 0.92)'],
+          [0.72, 'rgba(112, 65, 181, 0.92)'],
+          [1, 'rgba(48, 209, 88, 0.88)']
+        ],
+        rayColor: '217, 255, 114'
+      },
+      {
+        baseY: 0.77,
+        amp: 0.080,
+        freq: 1.35,
+        speed: 0.64,
+        phase: 3.1,
+        thickness: 0.26,
+        alpha: 0.76,
+        stops: [
+          [0, 'rgba(112, 65, 181, 0.92)'],
+          [0.45, 'rgba(35, 117, 71, 0.95)'],
+          [0.80, 'rgba(46, 212, 191, 0.88)'],
+          [1, 'rgba(191, 90, 242, 0.85)']
+        ],
+        rayColor: '191, 90, 242'
+      }
     ],
     starColors: [
       '255, 255, 255',
@@ -32,27 +78,74 @@
   var LIGHT_THEME = {
     isDark: false,
     waves: [
-      { baseY: 0.20, amp: 0.090, freq: 1.60, speed: 0.34, thickness: 0.34, cEdge: 'rgba(36, 138, 61, 0)', cMid: 'rgba(36, 138, 61, 0.19)', cCore: 'rgba(52, 199, 89, 0.28)' },
-      { baseY: 0.48, amp: 0.080, freq: 2.05, speed: -0.26, thickness: 0.30, cEdge: 'rgba(33, 134, 91, 0)', cMid: 'rgba(33, 134, 91, 0.16)', cCore: 'rgba(16, 185, 129, 0.22)' },
-      { baseY: 0.76, amp: 0.075, freq: 1.38, speed: 0.22, thickness: 0.30, cEdge: 'rgba(0, 122, 255, 0)', cMid: 'rgba(0, 122, 255, 0.11)', cCore: 'rgba(175, 82, 222, 0.14)' }
+      {
+        baseY: 0.20,
+        amp: 0.085,
+        freq: 1.50,
+        speed: 0.88,
+        phase: 0.3,
+        thickness: 0.28,
+        alpha: 0.88,
+        stops: [
+          [0, 'rgba(36, 138, 61, 0.75)'],
+          [0.36, 'rgba(52, 199, 89, 0.78)'],
+          [0.72, 'rgba(46, 212, 191, 0.72)'],
+          [1, 'rgba(54, 120, 245, 0.68)']
+        ],
+        rayColor: '36, 138, 61'
+      },
+      {
+        baseY: 0.48,
+        amp: 0.090,
+        freq: 1.88,
+        speed: -0.70,
+        phase: 2.1,
+        thickness: 0.25,
+        alpha: 0.76,
+        stops: [
+          [0, 'rgba(46, 212, 191, 0.72)'],
+          [0.42, 'rgba(33, 134, 91, 0.74)'],
+          [0.75, 'rgba(54, 120, 245, 0.66)'],
+          [1, 'rgba(52, 199, 89, 0.72)']
+        ],
+        rayColor: '16, 185, 129'
+      },
+      {
+        baseY: 0.76,
+        amp: 0.075,
+        freq: 1.32,
+        speed: 0.60,
+        phase: 3.4,
+        thickness: 0.26,
+        alpha: 0.70,
+        stops: [
+          [0, 'rgba(54, 120, 245, 0.64)'],
+          [0.46, 'rgba(36, 138, 61, 0.70)'],
+          [0.82, 'rgba(139, 92, 246, 0.56)'],
+          [1, 'rgba(46, 212, 191, 0.66)']
+        ],
+        rayColor: '54, 120, 245'
+      }
     ],
     starColors: [
-      '36, 138, 61',
+      '22, 128, 61',
       '13, 148, 136',
       '255, 255, 255',
-      '0, 122, 255'
+      '37, 99, 235'
     ],
-    particleAlphaScale: 0.92
+    particleAlphaScale: 0.96
   };
 
   var CSS_TEXT = [
     'html[data-theme="light"] {',
-    '  --surface-primary: rgba(255, 255, 255, 0.78);',
-    '  --glass-bg: rgba(255, 255, 255, 0.76);',
+    '  --surface-primary: rgba(255, 255, 255, 0.72);',
+    '  --glass-bg: rgba(255, 255, 255, 0.70);',
+    '  --bottom-bar-bg: rgba(255, 255, 255, 0.80);',
     '}',
     'html[data-theme="dark"] {',
-    '  --surface-primary: rgba(20, 24, 22, 0.70);',
-    '  --glass-bg: rgba(20, 24, 22, 0.70);',
+    '  --surface-primary: rgba(18, 23, 20, 0.66);',
+    '  --glass-bg: rgba(18, 23, 20, 0.66);',
+    '  --bottom-bar-bg: rgba(16, 20, 18, 0.82);',
     '}',
     'body::before, body::after {',
     '  display: none !important;',
@@ -69,10 +162,10 @@
     '  z-index: 0;',
     '  pointer-events: none;',
     '  overflow: hidden;',
-    '  background: linear-gradient(155deg, #DCF3E5 0%, #EEF4FA 48%, #DFF4EC 100%);',
+    '  background: linear-gradient(155deg, #CDEFD9 0%, #E7F2FA 46%, #D7F4E9 100%);',
     '}',
     'html[data-theme="dark"] #stoke-aurora-root {',
-    '  background: radial-gradient(ellipse at 50% -10%, #0B2D1E 0%, #04110B 48%, #000000 100%);',
+    '  background: radial-gradient(ellipse at 50% -10%, #0A2E1E 0%, #04130C 48%, #000000 100%);',
     '}',
     '#stoke-aurora-canvas {',
     '  position: absolute;',
@@ -90,56 +183,53 @@
     '  will-change: transform;',
     '  transform: translate3d(0, 0, 0);',
     '}',
-    /* Sweeping Aurora Ribbon 1 — Emerald / Mint */
     '.stoke-aurora-orb-1 {',
-    '  top: -20vh;',
-    '  left: -20vw;',
-    '  width: clamp(360px, 85vw, 960px);',
-    '  height: clamp(280px, 58vh, 640px);',
-    '  background: radial-gradient(ellipse at 45% 45%, rgba(36, 138, 61, 0.36) 0%, rgba(52, 199, 89, 0.22) 40%, transparent 72%);',
-    '  animation: stokeAuroraDriftA 16s ease-in-out infinite alternate;',
+    '  top: -18vh;',
+    '  left: -18vw;',
+    '  width: clamp(380px, 88vw, 980px);',
+    '  height: clamp(280px, 56vh, 620px);',
+    '  background: radial-gradient(ellipse at 48% 48%, rgba(36, 138, 61, 0.34) 0%, rgba(52, 199, 89, 0.20) 34%, rgba(46, 212, 191, 0.08) 56%, transparent 72%);',
+    '  animation: stokeAuroraDriftA 11s ease-in-out infinite alternate;',
     '}',
-    /* Sweeping Aurora Ribbon 2 — Jade / Volt / Sky */
     '.stoke-aurora-orb-2 {',
-    '  top: 16vh;',
-    '  right: -22vw;',
-    '  width: clamp(340px, 82vw, 920px);',
-    '  height: clamp(280px, 56vh, 620px);',
-    '  background: radial-gradient(ellipse at 52% 48%, rgba(52, 199, 89, 0.30) 0%, rgba(0, 122, 255, 0.15) 44%, transparent 74%);',
-    '  animation: stokeAuroraDriftB 20s ease-in-out infinite alternate;',
+    '  top: 18vh;',
+    '  right: -20vw;',
+    '  width: clamp(360px, 84vw, 940px);',
+    '  height: clamp(280px, 54vh, 600px);',
+    '  background: radial-gradient(ellipse at 50% 50%, rgba(46, 212, 191, 0.28) 0%, rgba(54, 120, 245, 0.16) 38%, rgba(52, 199, 89, 0.07) 58%, transparent 73%);',
+    '  animation: stokeAuroraDriftB 13s ease-in-out infinite alternate;',
     '}',
-    /* Sweeping Aurora Ribbon 3 — Bottom Ambient Glow */
     '.stoke-aurora-orb-3 {',
-    '  bottom: -22vh;',
-    '  left: -6vw;',
-    '  width: clamp(360px, 88vw, 960px);',
-    '  height: clamp(280px, 56vh, 620px);',
-    '  background: radial-gradient(ellipse at 50% 50%, rgba(175, 82, 222, 0.16) 0%, rgba(33, 134, 91, 0.22) 42%, transparent 74%);',
-    '  animation: stokeAuroraDriftC 22s ease-in-out infinite alternate;',
+    '  bottom: -20vh;',
+    '  left: -8vw;',
+    '  width: clamp(380px, 90vw, 980px);',
+    '  height: clamp(280px, 54vh, 600px);',
+    '  background: radial-gradient(ellipse at 50% 50%, rgba(139, 92, 246, 0.16) 0%, rgba(36, 138, 61, 0.22) 38%, rgba(46, 212, 191, 0.08) 58%, transparent 73%);',
+    '  animation: stokeAuroraDriftC 15s ease-in-out infinite alternate;',
     '}',
     'html[data-theme="dark"] .stoke-aurora-orb-1 {',
-    '  background: radial-gradient(ellipse at 45% 45%, rgba(35, 117, 71, 0.58) 0%, rgba(48, 209, 88, 0.28) 40%, transparent 72%);',
+    '  background: radial-gradient(ellipse at 48% 48%, rgba(35, 117, 71, 0.56) 0%, rgba(48, 209, 88, 0.28) 36%, rgba(217, 255, 114, 0.08) 56%, transparent 72%);',
     '}',
     'html[data-theme="dark"] .stoke-aurora-orb-2 {',
-    '  background: radial-gradient(ellipse at 52% 48%, rgba(217, 255, 114, 0.26) 0%, rgba(33, 134, 91, 0.30) 42%, transparent 74%);',
+    '  background: radial-gradient(ellipse at 50% 50%, rgba(217, 255, 114, 0.24) 0%, rgba(33, 134, 91, 0.30) 38%, rgba(46, 212, 191, 0.10) 58%, transparent 73%);',
     '}',
     'html[data-theme="dark"] .stoke-aurora-orb-3 {',
-    '  background: radial-gradient(ellipse at 50% 50%, rgba(112, 65, 181, 0.34) 0%, rgba(35, 117, 71, 0.22) 44%, transparent 74%);',
+    '  background: radial-gradient(ellipse at 50% 50%, rgba(112, 65, 181, 0.36) 0%, rgba(35, 117, 71, 0.22) 40%, rgba(191, 90, 242, 0.08) 58%, transparent 73%);',
     '}',
     '@keyframes stokeAuroraDriftA {',
-    '  0%   { transform: translate3d(-4vw, -3vh, 0) rotate(-8deg) scale(1); }',
-    '  50%  { transform: translate3d(10vw, 7vh, 0) rotate(6deg) scale(1.10); }',
-    '  100% { transform: translate3d(20vw, 13vh, 0) rotate(14deg) scale(1.18); }',
+    '  0%   { transform: translate3d(-5vw, -3vh, 0) rotate(-8deg) scale(1); }',
+    '  50%  { transform: translate3d(12vw, 7vh, 0) rotate(6deg) scale(1.10); }',
+    '  100% { transform: translate3d(22vw, 13vh, 0) rotate(14deg) scale(1.16); }',
     '}',
     '@keyframes stokeAuroraDriftB {',
-    '  0%   { transform: translate3d(4vw, 0, 0) rotate(8deg) scale(1.06); }',
-    '  50%  { transform: translate3d(-12vw, 8vh, 0) rotate(-6deg) scale(0.98); }',
-    '  100% { transform: translate3d(-22vw, -7vh, 0) rotate(-14deg) scale(1.14); }',
+    '  0%   { transform: translate3d(5vw, 0, 0) rotate(8deg) scale(1.06); }',
+    '  50%  { transform: translate3d(-12vw, 9vh, 0) rotate(-6deg) scale(0.98); }',
+    '  100% { transform: translate3d(-24vw, -8vh, 0) rotate(-14deg) scale(1.14); }',
     '}',
     '@keyframes stokeAuroraDriftC {',
     '  0%   { transform: translate3d(0, 0, 0) rotate(4deg) scale(1); }',
-    '  50%  { transform: translate3d(-9vw, -9vh, 0) rotate(-5deg) scale(1.12); }',
-    '  100% { transform: translate3d(12vw, -16vh, 0) rotate(8deg) scale(1.06); }',
+    '  50%  { transform: translate3d(-10vw, -9vh, 0) rotate(-5deg) scale(1.12); }',
+    '  100% { transform: translate3d(14vw, -16vh, 0) rotate(8deg) scale(1.06); }',
     '}',
     '@media (prefers-reduced-motion: reduce) {',
     '  .stoke-aurora-orb {',
@@ -157,7 +247,7 @@
     dpr: 1,
     rafId: null,
     lastFrameTime: 0,
-    simTime: 0,
+    simTime: 2.4,
     paused: false,
     reducedMotion: false,
     stars: [],
@@ -225,21 +315,21 @@
     var w = state.width || 390;
     var h = state.height || 844;
     var isCompact = w < 640;
-    var starCount = isCompact ? 28 : 48;
-    var moteCount = isCompact ? 16 : 28;
+    var starCount = isCompact ? 34 : 56;
+    var moteCount = isCompact ? 20 : 32;
 
     var stars = [];
     for (var i = 0; i < starCount; i++) {
       stars.push({
         x: Math.random() * w,
         y: Math.random() * h,
-        r: 1.0 + Math.random() * 1.9,
-        sparkle: i % 5 === 0,
-        baseAlpha: 0.36 + Math.random() * 0.54,
+        r: 1.2 + Math.random() * 2.1,
+        sparkle: i % 4 === 0,
+        baseAlpha: 0.46 + Math.random() * 0.50,
         phase: Math.random() * Math.PI * 2,
-        twinkleSpeed: 1.0 + Math.random() * 1.8,
-        driftX: (Math.random() - 0.5) * 8,
-        driftY: -5 - Math.random() * 8,
+        twinkleSpeed: 1.4 + Math.random() * 2.1,
+        driftX: (Math.random() - 0.5) * 14,
+        driftY: -8 - Math.random() * 12,
         colorIdx: i % 4
       });
     }
@@ -249,12 +339,12 @@
       motes.push({
         x: Math.random() * w,
         y: Math.random() * h,
-        r: 2.2 + Math.random() * 3.2,
-        baseAlpha: 0.22 + Math.random() * 0.26,
+        r: 2.6 + Math.random() * 3.8,
+        baseAlpha: 0.28 + Math.random() * 0.28,
         phase: Math.random() * Math.PI * 2,
-        swayFreq: 0.5 + Math.random() * 0.7,
-        swayAmp: 12 + Math.random() * 20,
-        speedY: 12 + Math.random() * 16,
+        swayFreq: 0.7 + Math.random() * 0.8,
+        swayAmp: 16 + Math.random() * 24,
+        speedY: 16 + Math.random() * 20,
         colorIdx: j % 4
       });
     }
@@ -284,71 +374,101 @@
     drawFrame(0);
   }
 
-  function drawAuroraRibbon(ctx, w, h, t, wave) {
+  function traceSpinePath(ctx, pts) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (var i = 1; i < pts.length - 1; i++) {
+      var mx = (pts[i][0] + pts[i + 1][0]) * 0.5;
+      var my = (pts[i][1] + pts[i + 1][1]) * 0.5;
+      ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+    }
+    var last = pts[pts.length - 1];
+    ctx.lineTo(last[0], last[1]);
+  }
+
+  function drawAuroraWave(ctx, w, h, t, wave, isDark) {
     var centerY = wave.baseY * h;
     var ampPx = wave.amp * h;
-    var bandHalf = wave.thickness * h * 0.5;
-    var steps = w < 600 ? 12 : 18;
+    var bandPx = wave.thickness * h;
+    var steps = w < 600 ? 16 : 24;
     var dx = w / steps;
+    var bleed = 48;
 
-    var topPts = [];
-    var botPts = [];
-    var minY = h;
-    var maxY = 0;
-
+    var pts = [];
     for (var i = 0; i <= steps; i++) {
-      var x = i * dx;
+      var x = -bleed + (i / steps) * (w + bleed * 2);
       var nx = (x / w) * Math.PI * wave.freq;
-      var offset = Math.sin(nx + t * wave.speed) * ampPx * 0.66
-        + Math.cos(nx * 0.62 - t * wave.speed * 0.75) * ampPx * 0.34;
-      var spread = bandHalf * (0.72 + 0.28 * Math.sin(nx * 0.55 + t * 0.35));
-      var ty = centerY + offset - spread;
-      var by = centerY + offset + spread;
-      if (ty < minY) minY = ty;
-      if (by > maxY) maxY = by;
-      topPts.push([x, ty]);
-      botPts.push([x, by]);
+      var yOffset = Math.sin(nx + t * wave.speed + wave.phase) * ampPx * 0.64
+        + Math.cos(nx * 0.68 - t * wave.speed * 0.72 + wave.phase * 0.5) * ampPx * 0.36;
+      pts.push([x, centerY + yOffset]);
     }
 
-    var grad = ctx.createLinearGradient(0, minY, 0, maxY);
-    grad.addColorStop(0, wave.cEdge);
-    grad.addColorStop(0.28, wave.cMid);
-    grad.addColorStop(0.5, wave.cCore);
-    grad.addColorStop(0.72, wave.cMid);
-    grad.addColorStop(1, wave.cEdge);
-
-    ctx.beginPath();
-    ctx.moveTo(topPts[0][0], topPts[0][1]);
-    for (var a = 1; a < topPts.length; a++) {
-      var prev = topPts[a - 1];
-      var curr = topPts[a];
-      ctx.quadraticCurveTo(prev[0], prev[1], (prev[0] + curr[0]) * 0.5, (prev[1] + curr[1]) * 0.5);
+    var grad = ctx.createLinearGradient(0, 0, w, 0);
+    for (var s = 0; s < wave.stops.length; s++) {
+      grad.addColorStop(wave.stops[s][0], wave.stops[s][1]);
     }
-    var lastTop = topPts[topPts.length - 1];
-    ctx.lineTo(lastTop[0], lastTop[1]);
 
-    var lastBot = botPts[botPts.length - 1];
-    ctx.lineTo(lastBot[0], lastBot[1]);
-    for (var b = botPts.length - 2; b >= 0; b--) {
-      var prevB = botPts[b + 1];
-      var currB = botPts[b];
-      ctx.quadraticCurveTo(prevB[0], prevB[1], (prevB[0] + currB[0]) * 0.5, (prevB[1] + currB[1]) * 0.5);
+    // Soft 2D-feathered vertical Aurora shimmer rays rising off the wave ridge
+    var rayCols = w < 600 ? 9 : 14;
+    var rayRadius = (w / rayCols) * 0.92;
+    for (var r = 0; r < rayCols; r++) {
+      var rx = (r + 0.5) * (w / rayCols);
+      var rnx = (rx / w) * Math.PI * wave.freq;
+      var ry = centerY
+        + Math.sin(rnx + t * wave.speed + wave.phase) * ampPx * 0.64
+        + Math.cos(rnx * 0.68 - t * wave.speed * 0.72 + wave.phase * 0.5) * ampPx * 0.36;
+      var shimmer = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(r * 1.15 + t * 1.18 + wave.phase), 2);
+      var stretchY = (bandPx * (0.55 + 0.25 * Math.sin(r * 0.9 - t * 0.75))) / Math.max(rayRadius, 1);
+      var ryMid = ry - bandPx * 0.16;
+      var rayAlpha = shimmer * (isDark ? 0.14 : 0.09) * wave.alpha;
+      var rayGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, rayRadius);
+      rayGrad.addColorStop(0, 'rgba(' + wave.rayColor + ', ' + rayAlpha.toFixed(3) + ')');
+      rayGrad.addColorStop(0.48, 'rgba(' + wave.rayColor + ', ' + (rayAlpha * 0.45).toFixed(3) + ')');
+      rayGrad.addColorStop(1, 'rgba(' + wave.rayColor + ', 0)');
+
+      ctx.save();
+      ctx.translate(rx, ryMid);
+      ctx.scale(1, Math.max(1.1, stretchY));
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = rayGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, rayRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
-    ctx.closePath();
-    ctx.fillStyle = grad;
-    ctx.fill();
+
+    // Multi-pass Gaussian silk strokes: round lineCap guarantees zero sharp corners anywhere
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = grad;
+
+    var passes = [
+      { width: bandPx * 0.96, alpha: (isDark ? 0.14 : 0.13) * wave.alpha },
+      { width: bandPx * 0.50, alpha: (isDark ? 0.22 : 0.18) * wave.alpha },
+      { width: bandPx * 0.20, alpha: (isDark ? 0.30 : 0.22) * wave.alpha },
+      { width: Math.max(3, h * 0.012), alpha: (isDark ? 0.34 : 0.24) * wave.alpha }
+    ];
+
+    traceSpinePath(ctx, pts);
+    for (var p = 0; p < passes.length; p++) {
+      ctx.globalAlpha = passes[p].alpha;
+      ctx.lineWidth = passes[p].width;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    void dx;
   }
 
   function drawSparkleStar(ctx, x, y, radius, rgb, alpha) {
-    var arm = radius * 3.1;
-    var core = radius * 0.65;
+    var arm = radius * 3.4;
+    var core = radius * 0.62;
     ctx.fillStyle = 'rgba(' + rgb + ', ' + alpha.toFixed(3) + ')';
     ctx.beginPath();
     ctx.moveTo(x, y - arm);
-    ctx.quadraticCurveTo(x + core * 0.4, y - core * 0.4, x + arm, y);
-    ctx.quadraticCurveTo(x + core * 0.4, y + core * 0.4, x, y + arm);
-    ctx.quadraticCurveTo(x - core * 0.4, y + core * 0.4, x - arm, y);
-    ctx.quadraticCurveTo(x - core * 0.4, y - core * 0.4, x, y - arm);
+    ctx.quadraticCurveTo(x + core * 0.38, y - core * 0.38, x + arm, y);
+    ctx.quadraticCurveTo(x + core * 0.38, y + core * 0.38, x, y + arm);
+    ctx.quadraticCurveTo(x - core * 0.38, y + core * 0.38, x - arm, y);
+    ctx.quadraticCurveTo(x - core * 0.38, y - core * 0.38, x, y - arm);
     ctx.closePath();
     ctx.fill();
   }
@@ -362,15 +482,15 @@
 
     ctx.clearRect(0, 0, w, h);
 
-    // 1. Flowing Aurora Light Waves
+    // 1. Flowing Silk Aurora Waves & Vertical Light Curtains
     ctx.save();
     ctx.globalCompositeOperation = pal.isDark ? 'screen' : 'source-over';
     for (var i = 0; i < pal.waves.length; i++) {
-      drawAuroraRibbon(ctx, w, h, state.simTime, pal.waves[i]);
+      drawAuroraWave(ctx, w, h, state.simTime, pal.waves[i], pal.isDark);
     }
     ctx.restore();
 
-    // 2. Twinkling Starfield & 4-Point Sparkle Stars
+    // 2. Twinkling Starfield & 4-Point Diamond Sparkle Stars
     var colors = pal.starColors;
     var alphaScale = pal.particleAlphaScale;
 
@@ -379,27 +499,30 @@
       if (!state.reducedMotion && dtSeconds > 0) {
         st.x += st.driftX * dtSeconds;
         st.y += st.driftY * dtSeconds;
-        if (st.y < -10) {
-          st.y = h + 8;
+        if (st.y < -12) {
+          st.y = h + 10;
           st.x = Math.random() * w;
         }
-        if (st.x < -10) st.x = w + 8;
-        else if (st.x > w + 10) st.x = -8;
+        if (st.x < -12) st.x = w + 10;
+        else if (st.x > w + 12) st.x = -10;
       }
 
-      var twinkle = 0.48 + 0.52 * Math.sin(state.simTime * st.twinkleSpeed + st.phase);
-      var edgeFade = Math.min(1, (st.y + 12) / (h * 0.12), (h - st.y + 12) / (h * 0.12));
-      var alpha = Math.max(0.08, st.baseAlpha * twinkle * Math.max(0, edgeFade) * alphaScale);
+      var twinkle = 0.40 + 0.60 * Math.sin(state.simTime * st.twinkleSpeed + st.phase);
+      var edgeFade = Math.min(1, (st.y + 12) / (h * 0.10), (h - st.y + 12) / (h * 0.10));
+      var alpha = Math.max(0.10, st.baseAlpha * twinkle * Math.max(0, edgeFade) * alphaScale);
       var rgb = colors[st.colorIdx % colors.length];
 
-      // Ambient halo
-      ctx.fillStyle = 'rgba(' + rgb + ', ' + (alpha * 0.25).toFixed(3) + ')';
+      // Ambient glow halo
+      var haloGrad = ctx.createRadialGradient(st.x, st.y, 0, st.x, st.y, st.r * 3.4);
+      haloGrad.addColorStop(0, 'rgba(' + rgb + ', ' + (alpha * 0.42).toFixed(3) + ')');
+      haloGrad.addColorStop(1, 'rgba(' + rgb + ', 0)');
+      ctx.fillStyle = haloGrad;
       ctx.beginPath();
-      ctx.arc(st.x, st.y, st.r * 2.6, 0, Math.PI * 2);
+      ctx.arc(st.x, st.y, st.r * 3.4, 0, Math.PI * 2);
       ctx.fill();
 
       if (st.sparkle) {
-        drawSparkleStar(ctx, st.x, st.y, st.r, rgb, Math.min(0.95, alpha * 1.1));
+        drawSparkleStar(ctx, st.x, st.y, st.r, pal.isDark ? rgb : '255, 255, 255', Math.min(0.96, alpha * 1.15));
       } else {
         ctx.fillStyle = 'rgba(' + rgb + ', ' + alpha.toFixed(3) + ')';
         ctx.beginPath();
@@ -408,31 +531,31 @@
       }
     }
 
-    // 3. Soft Drifting Luminous Bokeh Motes
+    // 3. Soft Drifting Luminous Bokeh Stardust Motes
     for (var m = 0; m < state.motes.length; m++) {
       var mt = state.motes[m];
       if (!state.reducedMotion && dtSeconds > 0) {
         mt.y -= mt.speedY * dtSeconds;
         mt.x += Math.sin(state.simTime * mt.swayFreq + mt.phase) * mt.swayAmp * dtSeconds;
-        if (mt.y < -14) {
-          mt.y = h + 14;
+        if (mt.y < -16) {
+          mt.y = h + 16;
           mt.x = Math.random() * w;
         }
       }
 
-      var mFade = Math.min(1, (mt.y + 16) / (h * 0.14), (h - mt.y + 16) / (h * 0.14));
+      var mFade = Math.min(1, (mt.y + 18) / (h * 0.12), (h - mt.y + 18) / (h * 0.12));
       var mAlpha = mt.baseAlpha * Math.max(0, mFade) * alphaScale;
       if (mAlpha <= 0.015) continue;
 
       var mRgb = colors[mt.colorIdx % colors.length];
-      var mGrad = ctx.createRadialGradient(mt.x, mt.y, 0, mt.x, mt.y, mt.r * 3.4);
-      mGrad.addColorStop(0, 'rgba(' + mRgb + ', ' + (mAlpha * 0.95).toFixed(3) + ')');
-      mGrad.addColorStop(0.45, 'rgba(' + mRgb + ', ' + (mAlpha * 0.38).toFixed(3) + ')');
+      var mGrad = ctx.createRadialGradient(mt.x, mt.y, 0, mt.x, mt.y, mt.r * 3.6);
+      mGrad.addColorStop(0, 'rgba(' + mRgb + ', ' + (mAlpha * 0.96).toFixed(3) + ')');
+      mGrad.addColorStop(0.45, 'rgba(' + mRgb + ', ' + (mAlpha * 0.42).toFixed(3) + ')');
       mGrad.addColorStop(1, 'rgba(' + mRgb + ', 0)');
 
       ctx.fillStyle = mGrad;
       ctx.beginPath();
-      ctx.arc(mt.x, mt.y, mt.r * 3.4, 0, Math.PI * 2);
+      ctx.arc(mt.x, mt.y, mt.r * 3.6, 0, Math.PI * 2);
       ctx.fill();
     }
   }

@@ -1,9 +1,9 @@
 // STOKE Service Worker (v1.3.5) - High performance offline shell cache with 95% transparent nav bar
-const CACHE_NAME = 'stoke-shell-v38';
+const CACHE_NAME = 'stoke-shell-v39';
 const CORE_ASSETS = [
   './',
   './index.html',
-  './aurora_bg.js',
+  './aurora_bg.js?v=3',
   './react.min.js',
   './react-dom.min.js',
   './babel.min.js',
@@ -52,8 +52,14 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // Network-first for HTML navigation so updates are instant
-  if (event.request.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname === '/') {
+  // Network-first for HTML navigation and local app scripts so updates appear immediately
+  const isLocalAppScript = url.origin === self.location.origin && (
+    url.pathname.endsWith('/aurora_bg.js') ||
+    url.pathname.endsWith('/payment_client.js') ||
+    url.pathname.endsWith('/payment_ui.js') ||
+    url.pathname.endsWith('/supabase_client.js')
+  );
+  if (event.request.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname === '/' || isLocalAppScript) {
     event.respondWith(
       fetch(event.request)
         .then((response) => {

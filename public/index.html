@@ -4281,22 +4281,162 @@ You MUST respond with ONLY valid JSON adhering to this exact schema:
     }
 
     function normalizePhoneNumber(phoneInput = "", countryCode = "+91") {
-      const raw = String(phoneInput || "").trim().replace(/[\s\-().]/g, "");
+      let raw = String(phoneInput || "").trim().replace(/[\s\-().]/g, "");
       if (!raw) return "";
+      if (raw.startsWith("00") && raw.length > 4) {
+        raw = "+" + raw.slice(2);
+      }
       let cc = String(countryCode || "+91").trim().replace(/[^\d+]/g, "");
       if (cc && !cc.startsWith("+")) cc = "+" + cc;
+      if (!/^\+[1-9]\d{0,3}$/.test(cc)) cc = "+91";
 
       if (raw.startsWith("+")) {
         const cleaned = "+" + raw.slice(1).replace(/\D/g, "");
-        return /^\+[1-9]\d{7,14}$/.test(cleaned) ? cleaned : "";
+        if (!/^\+[1-9]\d{7,14}$/.test(cleaned)) return "";
+        if (cleaned.startsWith("+91") && cleaned.length !== 13) return "";
+        return cleaned;
       }
       let digits = raw.replace(/\D/g, "");
       if (!digits) return "";
       if (digits.startsWith("0") && digits.length >= 10) {
         digits = digits.replace(/^0+/, "");
       }
-      const combined = (cc || "+91") + digits;
+      if (cc === "+91") {
+        if (digits.length === 12 && digits.startsWith("91")) {
+          digits = digits.slice(2);
+        }
+        if (digits.length !== 10) return "";
+      } else if (digits.length < 7 || digits.length > 13) {
+        return "";
+      }
+      const combined = cc + digits;
       return /^\+[1-9]\d{7,14}$/.test(combined) ? combined : "";
+    }
+
+    const OTP_RESEND_COOLDOWN_SEC = 60;
+    const OTP_COOLDOWN_PREFIX = "stoke_otp_cooldown_";
+    const _otpSendInFlight = new Set();
+    const _otpVerifyInFlight = new Set();
+
+    function getOtpResendRemainingSeconds(phoneInput = "", countryCode = "+91") {
+      const e164 = normalizePhoneNumber(phoneInput, countryCode) || String(phoneInput || "").trim();
+      if (!e164 || typeof localStorage === "undefined") return 0;
+      try {
+        const until = parseInt(localStorage.getItem(OTP_COOLDOWN_PREFIX + e164) || "0", 10);
+        if (!until || isNaN(until)) return 0;
+        const rem = Math.ceil((until - Date.now()) / 1000);
+        if (rem <= 0) {
+          localStorage.removeItem(OTP_COOLDOWN_PREFIX + e164);
+          return 0;
+        }
+        return rem;
+      } catch {
+        return 0;
+      }
+    }
+
+    function setOtpResendCooldown(e164, seconds = OTP_RESEND_COOLDOWN_SEC) {
+      if (!e164 || typeof localStorage === "undefined") return;
+      try {
+        localStorage.setItem(OTP_COOLDOWN_PREFIX + e164, String(Date.now() + seconds * 1000));
+      } catch {}
+    }
+
+    function clearOtpResendCooldown(e164) {
+      if (!e164 || typeof localStorage === "undefined") return;
+      try {
+        localStorage.removeItem(OTP_COOLDOWN_PREFIX + e164);
+      } catch {}
+    }
+
+    function mapPhoneOtpError(error, phase = "send") {
+      const rawMsg = String(error?.message || error?.msg || "").trim();
+      const lower = rawMsg.toLowerCase();
+      const code = String(error?.code || error?.error_code || "").toLowerCase();
+      const status = Number(error?.status || 0);
+
+      const needsProviderSetup =
+        code === "phone_provider_disabled" ||
+        lower.includes("phone logins are disabled") ||
+        lower.includes("unsupported phone provider") ||
+        lower.includes("sms provider") ||
+        (lower.includes("twilio") && (lower.includes("not configured") || lower.includes("disabled") || lower.includes("missing")));
+
+      if (needsProviderSetup) {
+        return {
+          message: "SMS OTP service is not enabled or configured on the server yet. Please sign in with Google or Email.",
+          needsProviderSetup: true,
+          throttled: false,
+          retryAfterSeconds: 0
+        };
+      }
+
+      const isRateLimited =
+        status === 429 ||
+        code === "over_sms_send_rate_limit" ||
+        code === "over_request_rate_limit" ||
+        lower.includes("rate limit") ||
+        lower.includes("too many requests") ||
+        lower.includes("for security purposes") ||
+        lower.includes("once every");
+
+      if (isRateLimited) {
+        const secMatch = rawMsg.match(/(\d+)\s*(?:second|sec|s\b)/i);
+        const retryAfterSeconds = secMatch ? Math.max(5, Math.min(300, parseInt(secMatch[1], 10))) : OTP_RESEND_COOLDOWN_SEC;
+        return {
+          message: `Too many OTP requests. Please wait ${retryAfterSeconds} seconds before requesting another code.`,
+          needsProviderSetup: false,
+          throttled: true,
+          retryAfterSeconds
+        };
+      }
+
+      if (phase === "send") {
+        if (code === "validation_failed" || lower.includes("invalid phone") || lower.includes("e.164") || lower.includes("unable to validate")) {
+          return {
+            message: "Please enter a valid mobile number including country code (e.g. +91 98765 43210).",
+            needsProviderSetup: false,
+            throttled: false,
+            retryAfterSeconds: 0
+          };
+        }
+        if (code === "sms_send_failed" || lower.includes("sms_send_failed") || lower.includes("error sending")) {
+          return {
+            message: rawMsg || "SMS delivery failed via the SMS provider. Please try again shortly.",
+            needsProviderSetup: false,
+            throttled: false,
+            retryAfterSeconds: 0
+          };
+        }
+        return {
+          message: rawMsg || "Could not send verification code. Please check the phone number and try again.",
+          needsProviderSetup: false,
+          throttled: false,
+          retryAfterSeconds: 0
+        };
+      }
+
+      if (
+        code === "otp_expired" ||
+        lower.includes("expired") ||
+        lower.includes("token has expired") ||
+        lower.includes("invalid token") ||
+        lower.includes("invalid otp")
+      ) {
+        return {
+          message: "Invalid or expired OTP code. Please check the 6-digit code or request a new OTP.",
+          needsProviderSetup: false,
+          throttled: false,
+          retryAfterSeconds: 0
+        };
+      }
+
+      return {
+        message: rawMsg || "Invalid or expired OTP code. Please check the code and try again.",
+        needsProviderSetup: false,
+        throttled: false,
+        retryAfterSeconds: 0
+      };
     }
 
     async function dbSendPhoneOtp(phoneInput, countryCode = "+91", userProfile = null) {
@@ -4304,8 +4444,19 @@ You MUST respond with ONLY valid JSON adhering to this exact schema:
       if (!e164) {
         return {
           data: null,
-          error: new Error("Please enter a valid mobile number (e.g. 9876543210 or +919876543210)."),
+          error: new Error("Please enter a valid mobile number with country code (e.g. 9876543210 or +919876543210)."),
           phone: ""
+        };
+      }
+
+      const cooldownRemaining = getOtpResendRemainingSeconds(e164);
+      if (cooldownRemaining > 0) {
+        return {
+          data: null,
+          error: new Error(`Please wait ${cooldownRemaining} seconds before requesting another OTP code.`),
+          throttled: true,
+          retryAfterSeconds: cooldownRemaining,
+          phone: e164
         };
       }
 
@@ -4320,11 +4471,21 @@ You MUST respond with ONLY valid JSON adhering to this exact schema:
         };
       }
 
+      if (_otpSendInFlight.has(e164)) {
+        return {
+          data: null,
+          error: new Error("Sending verification code. Please wait..."),
+          inFlight: true,
+          phone: e164
+        };
+      }
+
       const sb = getSupabaseClient();
       if (!sb?.auth?.signInWithOtp) {
         return { data: null, error: new Error("Supabase authentication client is not initialized."), phone: e164 };
       }
 
+      _otpSendInFlight.add(e164);
       try {
         const otpPayload = {
           phone: e164,
@@ -4342,23 +4503,34 @@ You MUST respond with ONLY valid JSON adhering to this exact schema:
         const { data, error } = await sb.auth.signInWithOtp(otpPayload);
         if (error) {
           recordFailedAttempt("otp_send_" + e164, 5 * 60 * 1000);
-          const msg = String(error.message || "").toLowerCase();
-          const needsProviderSetup =
-            msg.includes("phone logins are disabled") ||
-            msg.includes("unsupported phone provider") ||
-            msg.includes("sms provider") ||
-            msg.includes("twilio");
+          const mapped = mapPhoneOtpError(error, "send");
+          if (mapped.throttled && mapped.retryAfterSeconds > 0) {
+            setOtpResendCooldown(e164, mapped.retryAfterSeconds);
+          }
           return {
             data: null,
-            error,
-            needsProviderSetup,
+            error: new Error(mapped.message),
+            rawError: error,
+            needsProviderSetup: mapped.needsProviderSetup,
+            throttled: mapped.throttled,
+            retryAfterSeconds: mapped.retryAfterSeconds,
             phone: e164
           };
         }
-        return { data, error: null, phone: e164 };
+        setOtpResendCooldown(e164, OTP_RESEND_COOLDOWN_SEC);
+        return { data, error: null, phone: e164, cooldownSeconds: OTP_RESEND_COOLDOWN_SEC };
       } catch (err) {
         recordFailedAttempt("otp_send_" + e164, 5 * 60 * 1000);
-        return { data: null, error: err, phone: e164 };
+        const mapped = mapPhoneOtpError(err, "send");
+        return {
+          data: null,
+          error: new Error(mapped.message),
+          rawError: err,
+          needsProviderSetup: mapped.needsProviderSetup,
+          phone: e164
+        };
+      } finally {
+        _otpSendInFlight.delete(e164);
       }
     }
 
@@ -4382,11 +4554,20 @@ You MUST respond with ONLY valid JSON adhering to this exact schema:
         };
       }
 
+      if (_otpVerifyInFlight.has(e164)) {
+        return {
+          data: null,
+          error: new Error("Verifying code. Please wait..."),
+          inFlight: true
+        };
+      }
+
       const sb = getSupabaseClient();
       if (!sb?.auth?.verifyOtp) {
         return { data: null, error: new Error("Supabase authentication client is not initialized.") };
       }
 
+      _otpVerifyInFlight.add(e164);
       try {
         const { data, error } = await sb.auth.verifyOtp({
           phone: e164,
@@ -4395,14 +4576,17 @@ You MUST respond with ONLY valid JSON adhering to this exact schema:
         });
         if (error) {
           recordFailedAttempt("otp_verify_" + e164, 15 * 60 * 1000);
+          const mapped = mapPhoneOtpError(error, "verify");
           return {
             data: null,
-            error: new Error(error.message || "Invalid or expired OTP code. Please check the code and try again.")
+            error: new Error(mapped.message),
+            rawError: error
           };
         }
         if (data?.session && data?.user) {
           resetFailedAttempts("otp_verify_" + e164);
           resetFailedAttempts("otp_send_" + e164);
+          clearOtpResendCooldown(e164);
           writeDbTable(DB_KEYS.SESSION, data.session);
           if (typeof localStorage !== "undefined") {
             localStorage.setItem("stoke_authed", "true");
@@ -4410,12 +4594,15 @@ You MUST respond with ONLY valid JSON adhering to this exact schema:
             localStorage.setItem("stoke_current_user_id", data.user.id);
           }
           notifyAuthChange("SIGNED_IN", data.session);
-          return { data, error: null, phone: e164 };
+          return { data, error: null, phone: data.user.phone || e164 };
         }
         return { data: null, error: new Error("Verification did not return an active session. Please request a new OTP.") };
       } catch (err) {
         recordFailedAttempt("otp_verify_" + e164, 15 * 60 * 1000);
-        return { data: null, error: new Error(err?.message || "Failed to verify OTP code.") };
+        const mapped = mapPhoneOtpError(err, "verify");
+        return { data: null, error: new Error(mapped.message), rawError: err };
+      } finally {
+        _otpVerifyInFlight.delete(e164);
       }
     }
 
@@ -6069,6 +6256,7 @@ You MUST respond with ONLY valid JSON adhering to this exact schema:
       window.dbSignUp = dbSignUp;
       window.dbSignIn = dbSignIn;
       window.normalizePhoneNumber = normalizePhoneNumber;
+      window.getOtpResendRemainingSeconds = getOtpResendRemainingSeconds;
       window.dbSendPhoneOtp = dbSendPhoneOtp;
       window.dbVerifyPhoneOtp = dbVerifyPhoneOtp;
       window.dbSignOut = dbSignOut;
@@ -20137,8 +20325,8 @@ You MUST respond with ONLY valid JSON adhering to this exact schema:
     // ======================================================================
     const STEPS = [{ key: "name", title: "What's your name?", subtitle: "Let's personalize your STOKE experience.", type: "input", placeholder: "Enter your name" }, { key: "age", title: "How old are you?", subtitle: "This helps us personalize your training.", type: "input", placeholder: "Age" }, { key: "goal", title: "What's your primary goal?", subtitle: "Choose what you want to achieve.", options: ["Lose Weight", "Build Muscle", "Maintain Fitness", "Improve Endurance"] }, { key: "level", title: "What's your fitness level?", subtitle: "Choose the option that best describes you.", options: ["Beginner", "Intermediate", "Advanced"] }, { key: "height", title: "What's your height?", subtitle: "We'll use this to personalize your profile.", type: "input", placeholder: "Height in cm" }, { key: "weight", title: "What's your weight?", subtitle: "Enter your current weight.", type: "input", placeholder: "Weight in kg" }, { key: "frequency", title: "How often do you train?", subtitle: "Tell us about your weekly training.", options: ["1-2 days", "3-4 days", "5-6 days", "Every day"] }, { key: "activity", title: "What's your activity level?", subtitle: "Choose your usual daily activity.", options: ["Low", "Moderate", "High", "Very High"] }];// Clean Inline SVG Icons (Zero encoding dependency)
     function AuthEyeIcon({ visible }) { if (visible) { return/*#__PURE__*/React.createElement("svg", { width: "20", height: "20", viewBox: "0 0 24 24", fill: "none", stroke: "#94A3B8", strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round", style: { display: "block" } },/*#__PURE__*/React.createElement("path", { d: "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" }),/*#__PURE__*/React.createElement("circle", { cx: "12", cy: "12", r: "3" })); } return/*#__PURE__*/React.createElement("svg", { width: "20", height: "20", viewBox: "0 0 24 24", fill: "none", stroke: "#94A3B8", strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round", style: { display: "block" } },/*#__PURE__*/React.createElement("path", { d: "M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" }),/*#__PURE__*/React.createElement("line", { x1: "1", y1: "1", x2: "23", y2: "23" })); } function AuthBackIcon() { return/*#__PURE__*/React.createElement("svg", { width: "18", height: "18", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "2.4", strokeLinecap: "round", strokeLinejoin: "round", style: { display: "block" } },/*#__PURE__*/React.createElement("path", { d: "M19 12H5M12 19l-7-7 7-7" })); } function AuthCloseIcon() { return/*#__PURE__*/React.createElement("svg", { width: "16", height: "16", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "2.4", strokeLinecap: "round", strokeLinejoin: "round", style: { display: "block" } },/*#__PURE__*/React.createElement("line", { x1: "18", y1: "6", x2: "6", y2: "18" }),/*#__PURE__*/React.createElement("line", { x1: "6", y1: "6", x2: "18", y2: "18" })); } function AuthCheckIcon() { return/*#__PURE__*/React.createElement("svg", { width: "13", height: "13", viewBox: "0 0 24 24", fill: "none", stroke: "#FFFFFF", strokeWidth: "3.2", strokeLinecap: "round", strokeLinejoin: "round", style: { display: "block" } },/*#__PURE__*/React.createElement("polyline", { points: "20 6 9 17 4 12" })); } function AuthAlertIcon() { return/*#__PURE__*/React.createElement("svg", { width: "16", height: "16", viewBox: "0 0 24 24", fill: "none", stroke: "#D14343", strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round", style: { flexShrink: 0 } },/*#__PURE__*/React.createElement("path", { d: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" }),/*#__PURE__*/React.createElement("line", { x1: "12", y1: "9", x2: "12", y2: "13" }),/*#__PURE__*/React.createElement("line", { x1: "12", y1: "17", x2: "12.01", y2: "17" })); } function AuthUserAvatar() { return/*#__PURE__*/React.createElement("svg", { width: "42", height: "42", viewBox: "0 0 24 24", fill: "none", stroke: "#237547", strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round" },/*#__PURE__*/React.createElement("path", { d: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" }),/*#__PURE__*/React.createElement("circle", { cx: "12", cy: "7", r: "4" })); } function AuthLightningIcon() { return/*#__PURE__*/React.createElement("svg", { width: "14", height: "14", viewBox: "0 0 24 24", fill: "#237547", style: { display: "block" } },/*#__PURE__*/React.createElement("polygon", { points: "13 2 3 14 12 14 11 22 21 10 12 10 13 2" })); } const PHONE_COUNTRY_CODES = [{ code: "+91", label: "\uD83C\uDDEE\uD83C\uDDF3 +91" }, { code: "+1", label: "\uD83C\uDDFA\uD83C\uDDF8 +1" }, { code: "+44", label: "\uD83C\uDDEC\uD83C\uDDE7 +44" }, { code: "+971", label: "\uD83C\uDDE6\uD83C\uDDEA +971" }, { code: "+65", label: "\uD83C\uDDF8\uD83C\uDDEC +65" }, { code: "+61", label: "\uD83C\uDDE6\uD83C\uDDFA +61" }, { code: "+81", label: "\uD83C\uDDEF\uD83C\uDDF5 +81" }, { code: "+49", label: "\uD83C\uDDE9\uD83C\uDDEA +49" }]; function AuthScreen({ onSignIn, initialMode = "signin", authError = null, onClearError = null }) {
-      useEffect(() => { if (typeof injectAuthStylesV3 === "function") injectAuthStylesV3(); }, []); const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null; const initialScreenParam = urlParams?.get("screen"); const initialStepParam = urlParams?.has("step") ? parseInt(urlParams.get("step"), 10) : 0; const [screen, setScreen] = useState(initialScreenParam || (initialMode === "signup" ? "signup" : "login")); const [authMethod, setAuthMethod] = useState(urlParams?.get("method") === "phone" || initialMode === "phone" ? "phone" : "email"); const [countryCode, setCountryCode] = useState("+91"); const [otpSent, setOtpSent] = useState(false); const [otpPhoneNormalized, setOtpPhoneNormalized] = useState(""); const [otpCooldown, setOtpCooldown] = useState(0); const [otpFeedback, setOtpFeedback] = useState(null); const [showPhoneSetupModal, setShowPhoneSetupModal] = useState(false); const [step, setStep] = useState(!isNaN(initialStepParam) ? initialStepParam : 0); const [form, setForm] = useState({ email: urlParams?.get("email") || "", phone: urlParams?.get("phone") || "", otp: "", password: "", name: urlParams?.get("name") || (initialScreenParam === "profile" ? "Alex Rivera" : ""), age: urlParams?.get("age") || (initialScreenParam === "profile" ? "27" : ""), height: urlParams?.get("height") || (initialScreenParam === "profile" ? "178" : ""), weight: urlParams?.get("weight") || (initialScreenParam === "profile" ? "74" : ""), goal: urlParams?.get("goal") || (initialScreenParam === "profile" ? "Build Muscle" : ""), level: urlParams?.get("level") || (initialScreenParam === "profile" ? "Intermediate" : ""), frequency: urlParams?.get("frequency") || (initialScreenParam === "profile" ? "3-4 days / week" : ""), activity: urlParams?.get("activity") || (initialScreenParam === "profile" ? "Moderate" : "") }); const [loading, setLoading] = useState(false); const [error, setError] = useState(authError || ""); useEffect(() => { if (authError) setError(authError); }, [authError]); const [showPassword, setShowPassword] = useState(false); const [showGoogleModal, setShowGoogleModal] = useState(false); const [showPrivacyModal, setShowPrivacyModal] = useState(false); const [resendCooldown, setResendCooldown] = useState(0); const [resendStatus, setResendStatus] = useState(""); const [pendingProfile, setPendingProfile] = useState(null); const [checkingVerification, setCheckingVerification] = useState(false); const [resendingEmail, setResendingEmail] = useState(false); const [verifyFeedback, setVerifyFeedback] = useState(null);// Live cooldown timer for email verification resend
-      useEffect(() => { if (otpCooldown <= 0) return; const t = setInterval(() => { setOtpCooldown(p => p <= 1 ? 0 : p - 1); }, 1000); return () => clearInterval(t); }, [otpCooldown]); useEffect(() => { if (resendCooldown <= 0) return; const timer = setInterval(() => { setResendCooldown(prev => prev <= 1 ? 0 : prev - 1); }, 1000); return () => clearInterval(timer); }, [resendCooldown]); const update = (key, value) => { setForm(prev => ({ ...prev, [key]: value })); setError(""); if (key === "phone" || key === "otp") setOtpFeedback(null); }; const switchAuthMethod = method => { setAuthMethod(method); setError(""); setOtpFeedback(null); }; const handleSendPhoneOtp = async (isSignupFlow = false) => { if (isSignupFlow && !form.consentAgreed) { setError("Please confirm you are at least 18 years old and agree to the Privacy Policy to continue."); return; } const rawPhone = (form.phone || "").trim(); if (!rawPhone) { setError("Please enter your mobile phone number."); return; } setLoading(true); setError(""); setOtpFeedback(null); try { if (typeof dbSendPhoneOtp !== "function") { setError("Phone OTP authentication is unavailable. Please reload the page."); setLoading(false); return; } const res = await dbSendPhoneOtp(rawPhone, countryCode); if (res && res.error) { if (res.throttled && res.retryAfterSeconds) { setOtpCooldown(res.retryAfterSeconds); } if (res.needsProviderSetup) { setError("Phone SMS OTP is not yet enabled in Supabase Dashboard. See setup instructions."); setShowPhoneSetupModal(true); } else { setError(res.error.message || "Could not send verification code. Please check the number and try again."); } setLoading(false); return; } const formatted = res?.phone || rawPhone; setOtpPhoneNormalized(formatted); setOtpSent(true); setOtpCooldown(60); setOtpFeedback(`6-digit OTP code sent via SMS to ${formatted}.`); } catch (err) { setError(err?.message || "Unable to send OTP code right now."); } finally { setLoading(false); } }; const handleVerifyPhoneOtp = async () => { const phoneTarget = otpPhoneNormalized || form.phone; const token = (form.otp || "").trim().replace(/\D/g, ""); if (!token || token.length < 4) { setError("Please enter the 6-digit OTP code sent to your phone."); return; } setLoading(true); setError(""); try { if (typeof dbVerifyPhoneOtp !== "function") { setError("Phone verification is unavailable right now."); setLoading(false); return; } const res = await dbVerifyPhoneOtp(phoneTarget, token, countryCode); if (res && res.error) { setError(res.error.message || "Invalid or expired OTP code. Please try again."); setLoading(false); return; } const userObj = res?.data?.user || null; const verifiedPhone = res?.phone || userObj?.phone || phoneTarget; onSignIn(verifiedPhone, null, userObj); return; } catch (err) { setError(err?.message || "Failed to verify OTP code."); } finally { setLoading(false); } }; const renderAuthMethodToggle = () =>/*#__PURE__*/React.createElement("div", { role: "tablist", "aria-label": "Sign in method", style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, padding: 4, borderRadius: 14, background: "var(--surface-elevated)", border: "1.5px solid var(--border-divider)" } }, [{ key: "email", label: "\u2709\uFE0F Email" }, { key: "phone", label: "\uD83D\uDCF1 Phone OTP" }].map(tabItem => { const active = authMethod === tabItem.key; return/*#__PURE__*/React.createElement("button", { key: tabItem.key, type: "button", role: "tab", "aria-selected": active, onClick: () => switchAuthMethod(tabItem.key), style: { height: 38, borderRadius: 10, border: "none", background: active ? "#237547" : "transparent", color: active ? "#FFFFFF" : "var(--text-secondary)", fontWeight: 700, fontSize: "13.5px", cursor: "pointer", transition: "all 0.2s ease", boxShadow: active ? "0 2px 8px rgba(35, 117, 71, 0.28)" : "none", fontFamily: "'Inter', sans-serif" } }, tabItem.label); })); const renderPhoneAuthForm = (isSignupFlow = false) =>/*#__PURE__*/React.createElement(React.Fragment, null, !otpSent ?/*#__PURE__*/React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },/*#__PURE__*/React.createElement("label", { style: { fontSize: "14.5px", fontWeight: 600, color: "var(--text-primary)", fontFamily: "'Inter', sans-serif" } }, "Mobile Number"),/*#__PURE__*/React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8 } },/*#__PURE__*/React.createElement("select", { "aria-label": "Country code", value: countryCode, onChange: e => { setCountryCode(e.target.value); setError(""); }, style: { height: 52, padding: "0 10px", borderRadius: 14, background: "var(--surface-primary)", border: "2px solid var(--border-divider)", color: "var(--text-primary)", fontSize: "14px", fontWeight: 700, fontFamily: "'Inter', sans-serif", cursor: "pointer", outline: "none", flexShrink: 0 } }, PHONE_COUNTRY_CODES.map(c =>/*#__PURE__*/React.createElement("option", { key: c.code, value: c.code, style: { background: "#1F2937", color: "#FFF" } }, c.label))),/*#__PURE__*/React.createElement("div", { className: "stoke-auth-field", style: { flex: 1, height: "clamp(46px, 6.2vh, 52px)", padding: "0 14px" } },/*#__PURE__*/React.createElement("input", { className: "stoke-inline-input", type: "tel", inputMode: "tel", autoComplete: "tel-national", value: form.phone, onChange: e => update("phone", e.target.value), onKeyDown: e => { if (e.key === "Enter") handleSendPhoneOtp(isSignupFlow); }, placeholder: "98765 43210", style: { width: "100%", height: "100%", background: "transparent", border: "none", outline: "none", color: "var(--text-primary)", fontSize: "15.5px", fontWeight: 600, fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif" } }))),/*#__PURE__*/React.createElement("span", { style: { fontSize: "12px", color: "var(--text-secondary)", lineHeight: 1.4 } }, "We will send a 6-digit SMS one-time verification code to verify your number.")) :/*#__PURE__*/React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 10 } },/*#__PURE__*/React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, background: "rgba(35, 117, 71, 0.10)", border: "1px solid rgba(35, 117, 71, 0.28)", borderRadius: 12, padding: "9px 12px" } },/*#__PURE__*/React.createElement("span", { style: { fontSize: "12.5px", fontWeight: 600, color: "var(--text-primary)" } }, "\uD83D\uDCF1 Code sent to ",/*#__PURE__*/React.createElement("strong", { style: { color: "#237547" } }, otpPhoneNormalized || `${countryCode}${form.phone}`)),/*#__PURE__*/React.createElement("button", { type: "button", onClick: () => { setOtpSent(false); setForm(p => ({ ...p, otp: "" })); setError(""); setOtpFeedback(null); }, style: { background: "none", border: "none", color: "#237547", fontSize: "12.5px", fontWeight: 700, cursor: "pointer", textDecoration: "underline", padding: 0 } }, "Change")), otpFeedback &&/*#__PURE__*/React.createElement("div", { style: { fontSize: "12.5px", fontWeight: 600, color: "#237547" } }, otpFeedback),/*#__PURE__*/React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },/*#__PURE__*/React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },/*#__PURE__*/React.createElement("label", { style: { fontSize: "14.5px", fontWeight: 600, color: "var(--text-primary)", fontFamily: "'Inter', sans-serif" } }, "Enter 6-Digit OTP"),/*#__PURE__*/React.createElement("button", { type: "button", disabled: otpCooldown > 0 || loading, onClick: () => handleSendPhoneOtp(isSignupFlow), style: { background: "transparent", border: "none", color: otpCooldown > 0 ? "var(--text-muted)" : "#237547", fontSize: "13px", fontWeight: 700, cursor: otpCooldown > 0 ? "not-allowed" : "pointer", padding: 0 } }, otpCooldown > 0 ? `Resend in ${otpCooldown}s` : "Resend OTP")),/*#__PURE__*/React.createElement("div", { className: "stoke-auth-field", style: { height: "clamp(48px, 6.4vh, 54px)", padding: "0 16px" } },/*#__PURE__*/React.createElement("input", { className: "stoke-inline-input", type: "text", inputMode: "numeric", autoComplete: "one-time-code", maxLength: 6, value: form.otp, onChange: e => update("otp", e.target.value.replace(/\D/g, "").slice(0, 6)), onKeyDown: e => { if (e.key === "Enter") handleVerifyPhoneOtp(); }, placeholder: "\u2022 \u2022 \u2022 \u2022 \u2022 \u2022", style: { width: "100%", height: "100%", background: "transparent", border: "none", outline: "none", color: "var(--text-primary)", fontSize: "22px", fontWeight: 800, letterSpacing: "8px", textAlign: "center", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" } })))), error &&/*#__PURE__*/React.createElement("div", { style: { background: "rgba(209, 67, 67,0.1)", border: "1.5px solid rgba(209, 67, 67,0.35)", color: "#D14343", fontSize: 13.5, fontWeight: 600, padding: "10px 14px", borderRadius: 14, display: "flex", alignItems: "center", gap: 8, fontFamily: "'Inter', sans-serif" } },/*#__PURE__*/React.createElement(AuthAlertIcon, null),/*#__PURE__*/React.createElement("span", null, error)), isSignupFlow && !otpSent &&/*#__PURE__*/React.createElement("div", { style: { margin: "4px 0 8px", textAlign: "left" } },/*#__PURE__*/React.createElement("label", { style: { display: "flex", alignItems: "flex-start", gap: 10, cursor: "pointer" } },/*#__PURE__*/React.createElement("input", { type: "checkbox", checked: Boolean(form.consentAgreed), onChange: e => update("consentAgreed", e.target.checked), style: { marginTop: 2, accentColor: "#237547", width: 16, height: 16, cursor: "pointer", flexShrink: 0 } }),/*#__PURE__*/React.createElement("span", { style: { fontSize: 11.5, color: "var(--text-secondary)", lineHeight: 1.45 } }, "I confirm that I am at least 18 years old and grant explicit affirmative consent to STOKE for processing my fitness, biometric, and nutrition data under the", " ",/*#__PURE__*/React.createElement("span", { onClick: e => { e.preventDefault(); e.stopPropagation(); setShowPrivacyModal(true); }, style: { color: "#237547", fontWeight: 700, textDecoration: "underline", cursor: "pointer" } }, "Privacy Policy & DPDP Disclosures"), "."))),/*#__PURE__*/React.createElement("button", { type: "button", onClick: () => otpSent ? handleVerifyPhoneOtp() : handleSendPhoneOtp(isSignupFlow), disabled: loading, style: { width: "100%", height: "clamp(48px, 6.4vh, 54px)", borderRadius: 16, background: "linear-gradient(135deg, #237547 0%, #1B5E36 100%)", color: "#FFFFFF", border: "none", fontWeight: 700, fontSize: "16px", letterSpacing: "0.5px", cursor: loading ? "not-allowed" : "pointer", transition: "all 0.2s cubic-bezier(0.16, 1, 0.3, 1)", boxShadow: "0 8px 24px rgba(35, 117, 71,0.35)", display: "flex", alignItems: "center", justifyContent: "center", opacity: loading ? 0.7 : 1, marginTop: 2, fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif" }, onMouseEnter: e => { if (!loading) e.currentTarget.style.filter = "brightness(1.05)"; }, onMouseLeave: e => { e.currentTarget.style.filter = "none"; } }, loading ?/*#__PURE__*/React.createElement("span", { style: { display: "flex", alignItems: "center", gap: 8 } },/*#__PURE__*/React.createElement("span", { className: "s3-spinner", style: { borderTopColor: "#fff" } }),/*#__PURE__*/React.createElement("span", null, otpSent ? "VERIFYING OTP..." : "SENDING OTP...")) : otpSent ? (isSignupFlow ? "VERIFY & CONTINUE" : "VERIFY & LOG IN") : "SEND OTP CODE"));/*
+      useEffect(() => { if (typeof injectAuthStylesV3 === "function") injectAuthStylesV3(); }, []); const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null; const initialScreenParam = urlParams?.get("screen"); const initialStepParam = urlParams?.has("step") ? parseInt(urlParams.get("step"), 10) : 0; const isAdminSetupMode = urlParams?.get("admin_setup") === "phone"; const [screen, setScreen] = useState(initialScreenParam || (initialMode === "signup" ? "signup" : "login")); const [authMethod, setAuthMethod] = useState(urlParams?.get("method") === "phone" || initialMode === "phone" ? "phone" : "email"); useEffect(() => { if (initialMode === "phone") setAuthMethod("phone"); }, [initialMode]); const [countryCode, setCountryCode] = useState("+91"); const [otpSent, setOtpSent] = useState(false); const [otpPhoneNormalized, setOtpPhoneNormalized] = useState(""); const [otpCooldown, setOtpCooldown] = useState(0); const [otpFeedback, setOtpFeedback] = useState(null); const [otpNeedProviderHelp, setOtpNeedProviderHelp] = useState(false); const [showPhoneSetupModal, setShowPhoneSetupModal] = useState(isAdminSetupMode); const [step, setStep] = useState(!isNaN(initialStepParam) ? initialStepParam : 0); const [form, setForm] = useState({ email: urlParams?.get("email") || "", phone: urlParams?.get("phone") || "", otp: "", password: "", name: urlParams?.get("name") || (initialScreenParam === "profile" ? "Alex Rivera" : ""), age: urlParams?.get("age") || (initialScreenParam === "profile" ? "27" : ""), height: urlParams?.get("height") || (initialScreenParam === "profile" ? "178" : ""), weight: urlParams?.get("weight") || (initialScreenParam === "profile" ? "74" : ""), goal: urlParams?.get("goal") || (initialScreenParam === "profile" ? "Build Muscle" : ""), level: urlParams?.get("level") || (initialScreenParam === "profile" ? "Intermediate" : ""), frequency: urlParams?.get("frequency") || (initialScreenParam === "profile" ? "3-4 days / week" : ""), activity: urlParams?.get("activity") || (initialScreenParam === "profile" ? "Moderate" : "") }); const [loading, setLoading] = useState(false); const phoneSubmitLockRef = useRef(false); const [error, setError] = useState(authError || ""); useEffect(() => { if (authError) setError(authError); }, [authError]); const [showPassword, setShowPassword] = useState(false); const [showGoogleModal, setShowGoogleModal] = useState(false); const [showPrivacyModal, setShowPrivacyModal] = useState(false); const [resendCooldown, setResendCooldown] = useState(0); const [resendStatus, setResendStatus] = useState(""); const [pendingProfile, setPendingProfile] = useState(null); const [checkingVerification, setCheckingVerification] = useState(false); const [resendingEmail, setResendingEmail] = useState(false); const [verifyFeedback, setVerifyFeedback] = useState(null);// Live cooldown timer for email verification resend
+      useEffect(() => { if (otpCooldown <= 0) return; const t = setInterval(() => { setOtpCooldown(p => p <= 1 ? 0 : p - 1); }, 1000); return () => clearInterval(t); }, [otpCooldown]); useEffect(() => { if (resendCooldown <= 0) return; const timer = setInterval(() => { setResendCooldown(prev => prev <= 1 ? 0 : prev - 1); }, 1000); return () => clearInterval(timer); }, [resendCooldown]); const update = (key, value) => { setForm(prev => ({ ...prev, [key]: value })); setError(""); if (key === "phone" || key === "otp") { setOtpFeedback(null); setOtpNeedProviderHelp(false); } }; const switchAuthMethod = method => { setAuthMethod(method); setError(""); setOtpFeedback(null); setOtpNeedProviderHelp(false); }; const handleSendPhoneOtp = async (isSignupFlow = false) => { if (loading || phoneSubmitLockRef.current) return; if (isSignupFlow && !otpSent && !form.consentAgreed) { setError("Please confirm you are at least 18 years old and agree to the Privacy Policy to continue."); return; } const targetInput = otpSent && otpPhoneNormalized ? otpPhoneNormalized : (form.phone || "").trim(); if (!targetInput) { setError("Please enter your mobile phone number with country code."); return; } const wasResend = otpSent; phoneSubmitLockRef.current = true; setLoading(true); setError(""); setOtpFeedback(null); setOtpNeedProviderHelp(false); try { if (typeof dbSendPhoneOtp !== "function") { setError("Phone OTP authentication is unavailable. Please reload the page."); return; } const res = await dbSendPhoneOtp(targetInput, countryCode); if (res && res.inFlight) { return; } if (res && res.error) { if (res.throttled && res.retryAfterSeconds) { setOtpCooldown(res.retryAfterSeconds); } if (res.needsProviderSetup) { setOtpNeedProviderHelp(true); } setError(res.error.message || "Could not send verification code. Please check your phone number and try again."); return; } const formatted = res?.phone || targetInput; setOtpPhoneNormalized(formatted); setOtpSent(true); setOtpCooldown(res?.cooldownSeconds || 60); setOtpFeedback(wasResend ? "OTP sent successfully (new code issued)" : "OTP sent successfully"); } catch (err) { setError(err?.message || "Unable to send OTP code right now. Please try again."); } finally { phoneSubmitLockRef.current = false; setLoading(false); } }; const handleVerifyPhoneOtp = async () => { if (loading || phoneSubmitLockRef.current) return; const phoneTarget = otpPhoneNormalized || form.phone; const token = (form.otp || "").trim().replace(/\D/g, ""); if (!token || token.length < 4) { setError("Please enter the 6-digit OTP code sent to your phone."); return; } phoneSubmitLockRef.current = true; setLoading(true); setError(""); try { if (typeof dbVerifyPhoneOtp !== "function") { setError("Phone verification is unavailable right now."); return; } const res = await dbVerifyPhoneOtp(phoneTarget, token, countryCode); if (res && res.inFlight) { return; } if (res && res.error) { setError(res.error.message || "Invalid or expired OTP code. Please try again."); return; } if (!res?.data?.session || !res?.data?.user) { setError("Verification did not return an active session. Please request a new OTP."); return; } const userObj = res.data.user; const verifiedPhone = res.phone || userObj.phone || phoneTarget; onSignIn(verifiedPhone, null, userObj); return; } catch (err) { setError(err?.message || "Failed to verify OTP code."); } finally { phoneSubmitLockRef.current = false; setLoading(false); } }; const renderAuthMethodToggle = () =>/*#__PURE__*/React.createElement("div", { role: "tablist", "aria-label": "Sign in method", style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, padding: 4, borderRadius: 14, background: "var(--surface-elevated)", border: "1.5px solid var(--border-divider)" } }, [{ key: "email", label: "\u2709\uFE0F Email" }, { key: "phone", label: "\uD83D\uDCF1 Phone OTP" }].map(tabItem => { const active = authMethod === tabItem.key; return/*#__PURE__*/React.createElement("button", { key: tabItem.key, type: "button", role: "tab", "aria-selected": active, onClick: () => switchAuthMethod(tabItem.key), style: { height: 38, borderRadius: 10, border: "none", background: active ? "#237547" : "transparent", color: active ? "#FFFFFF" : "var(--text-secondary)", fontWeight: 700, fontSize: "13.5px", cursor: "pointer", transition: "all 0.2s ease", boxShadow: active ? "0 2px 8px rgba(35, 117, 71, 0.28)" : "none", fontFamily: "'Inter', sans-serif" } }, tabItem.label); })); const renderPhoneAuthForm = (isSignupFlow = false) =>/*#__PURE__*/React.createElement(React.Fragment, null, !otpSent ?/*#__PURE__*/React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },/*#__PURE__*/React.createElement("label", { style: { fontSize: "14.5px", fontWeight: 600, color: "var(--text-primary)", fontFamily: "'Inter', sans-serif" } }, "Mobile Number"),/*#__PURE__*/React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8 } },/*#__PURE__*/React.createElement("select", { "aria-label": "Country code", value: countryCode, onChange: e => { setCountryCode(e.target.value); setError(""); setOtpFeedback(null); setOtpNeedProviderHelp(false); }, style: { height: "clamp(46px, 6.2vh, 52px)", padding: "0 10px", borderRadius: 14, background: "var(--surface-primary)", border: "1.5px solid var(--border-divider)", color: "var(--text-primary)", fontSize: "14px", fontWeight: 700, fontFamily: "'Inter', sans-serif", cursor: "pointer", outline: "none", flexShrink: 0, boxSizing: "border-box" } }, PHONE_COUNTRY_CODES.map(c =>/*#__PURE__*/React.createElement("option", { key: c.code, value: c.code, style: { background: "#1F2937", color: "#FFF" } }, c.label))),/*#__PURE__*/React.createElement("div", { className: "stoke-auth-field", style: { flex: 1, height: "clamp(46px, 6.2vh, 52px)", padding: "0 14px" } },/*#__PURE__*/React.createElement("input", { className: "stoke-inline-input", type: "tel", inputMode: "tel", autoComplete: "tel", value: form.phone, onChange: e => update("phone", e.target.value), onKeyDown: e => { if (e.key === "Enter") handleSendPhoneOtp(isSignupFlow); }, placeholder: "98765 43210", style: { width: "100%", height: "100%", background: "transparent", border: "none", outline: "none", color: "var(--text-primary)", fontSize: "15.5px", fontWeight: 600, fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif" } }))),/*#__PURE__*/React.createElement("span", { style: { fontSize: "12px", color: "var(--text-secondary)", lineHeight: 1.4 } }, "Enter your mobile number with country code to receive a 6-digit SMS code.")) :/*#__PURE__*/React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 10 } },/*#__PURE__*/React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, background: "rgba(35, 117, 71, 0.10)", border: "1px solid rgba(35, 117, 71, 0.28)", borderRadius: 12, padding: "9px 12px" } },/*#__PURE__*/React.createElement("span", { style: { fontSize: "12.5px", fontWeight: 600, color: "var(--text-primary)" } }, "\uD83D\uDCF1 Code sent to ",/*#__PURE__*/React.createElement("strong", { style: { color: "#237547" } }, otpPhoneNormalized || `${countryCode}${form.phone}`)),/*#__PURE__*/React.createElement("button", { type: "button", disabled: loading, onClick: () => { setOtpSent(false); setOtpPhoneNormalized(""); setForm(p => ({ ...p, otp: "" })); setError(""); setOtpFeedback(null); setOtpNeedProviderHelp(false); }, style: { background: "none", border: "none", color: "#237547", fontSize: "12.5px", fontWeight: 700, cursor: loading ? "not-allowed" : "pointer", textDecoration: "underline", padding: 0 } }, "Change")), otpFeedback &&/*#__PURE__*/React.createElement("div", { role: "status", style: { background: "rgba(35, 117, 71, 0.10)", border: "1px solid rgba(35, 117, 71, 0.28)", borderRadius: 10, padding: "8px 12px", fontSize: "12.5px", fontWeight: 700, color: "#237547" } }, "\u2713 ", otpFeedback),/*#__PURE__*/React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },/*#__PURE__*/React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },/*#__PURE__*/React.createElement("label", { style: { fontSize: "14.5px", fontWeight: 600, color: "var(--text-primary)", fontFamily: "'Inter', sans-serif" } }, "Enter 6-Digit OTP"),/*#__PURE__*/React.createElement("button", { type: "button", disabled: otpCooldown > 0 || loading, onClick: () => handleSendPhoneOtp(isSignupFlow), style: { background: "transparent", border: "none", color: otpCooldown > 0 || loading ? "var(--text-muted)" : "#237547", fontSize: "13px", fontWeight: 700, cursor: otpCooldown > 0 || loading ? "not-allowed" : "pointer", padding: 0 } }, otpCooldown > 0 ? `Resend in ${otpCooldown}s` : "Resend OTP")),/*#__PURE__*/React.createElement("div", { className: "stoke-auth-field", style: { height: "clamp(48px, 6.4vh, 54px)", padding: "0 16px" } },/*#__PURE__*/React.createElement("input", { className: "stoke-inline-input", type: "text", inputMode: "numeric", autoComplete: "one-time-code", maxLength: 6, value: form.otp, onChange: e => update("otp", e.target.value.replace(/\D/g, "").slice(0, 6)), onKeyDown: e => { if (e.key === "Enter") handleVerifyPhoneOtp(); }, placeholder: "\u2022 \u2022 \u2022 \u2022 \u2022 \u2022", style: { width: "100%", height: "100%", background: "transparent", border: "none", outline: "none", color: "var(--text-primary)", fontSize: "22px", fontWeight: 800, letterSpacing: "8px", textAlign: "center", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" } })))), error &&/*#__PURE__*/React.createElement("div", { role: "alert", style: { background: "rgba(209, 67, 67,0.1)", border: "1.5px solid rgba(209, 67, 67,0.35)", color: "#D14343", fontSize: 13.5, fontWeight: 600, padding: "10px 14px", borderRadius: 14, display: "flex", flexDirection: "column", gap: 6, fontFamily: "'Inter', sans-serif" } },/*#__PURE__*/React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8 } },/*#__PURE__*/React.createElement(AuthAlertIcon, null),/*#__PURE__*/React.createElement("span", null, error)), isAdminSetupMode && otpNeedProviderHelp &&/*#__PURE__*/React.createElement("button", { type: "button", onClick: () => setShowPhoneSetupModal(true), style: { alignSelf: "flex-start", background: "transparent", border: "none", color: "#237547", fontSize: 12.5, fontWeight: 700, textDecoration: "underline", cursor: "pointer", padding: 0 } }, "Admin: View Supabase SMS Setup Guide")), isSignupFlow && !otpSent &&/*#__PURE__*/React.createElement("div", { style: { margin: "4px 0 8px", textAlign: "left" } },/*#__PURE__*/React.createElement("label", { style: { display: "flex", alignItems: "flex-start", gap: 10, cursor: "pointer" } },/*#__PURE__*/React.createElement("input", { type: "checkbox", checked: Boolean(form.consentAgreed), onChange: e => update("consentAgreed", e.target.checked), style: { marginTop: 2, accentColor: "#237547", width: 16, height: 16, cursor: "pointer", flexShrink: 0 } }),/*#__PURE__*/React.createElement("span", { style: { fontSize: 11.5, color: "var(--text-secondary)", lineHeight: 1.45 } }, "I confirm that I am at least 18 years old and grant explicit affirmative consent to STOKE for processing my fitness, biometric, and nutrition data under the", " ",/*#__PURE__*/React.createElement("span", { onClick: e => { e.preventDefault(); e.stopPropagation(); setShowPrivacyModal(true); }, style: { color: "#237547", fontWeight: 700, textDecoration: "underline", cursor: "pointer" } }, "Privacy Policy & DPDP Disclosures"), "."))),/*#__PURE__*/React.createElement("button", { type: "button", onClick: () => otpSent ? handleVerifyPhoneOtp() : handleSendPhoneOtp(isSignupFlow), disabled: loading, style: { width: "100%", height: "clamp(48px, 6.4vh, 54px)", borderRadius: 16, background: "linear-gradient(135deg, #237547 0%, #1B5E36 100%)", color: "#FFFFFF", border: "none", fontWeight: 700, fontSize: "16px", letterSpacing: "0.5px", cursor: loading ? "not-allowed" : "pointer", transition: "all 0.2s cubic-bezier(0.16, 1, 0.3, 1)", boxShadow: "0 8px 24px rgba(35, 117, 71,0.35)", display: "flex", alignItems: "center", justifyContent: "center", opacity: loading ? 0.7 : 1, marginTop: 2, fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif" }, onMouseEnter: e => { if (!loading) e.currentTarget.style.filter = "brightness(1.05)"; }, onMouseLeave: e => { e.currentTarget.style.filter = "none"; } }, loading ?/*#__PURE__*/React.createElement("span", { style: { display: "flex", alignItems: "center", gap: 8 } },/*#__PURE__*/React.createElement("span", { className: "s3-spinner", style: { borderTopColor: "#fff" } }),/*#__PURE__*/React.createElement("span", null, otpSent ? "VERIFYING OTP..." : "SENDING OTP...")) : otpSent ? (isSignupFlow ? "VERIFY & CONTINUE" : "VERIFY & LOG IN") : "SEND OTP CODE"));/*
        * GOOGLE SIGN-IN HANDLER (Authentic Supabase OAuth Flow — Zero Simulation)
        */const handleGoogleSignIn = async () => {
         setLoading(true); setError(""); try {
@@ -20240,7 +20428,7 @@ You MUST respond with ONLY valid JSON adhering to this exact schema:
       } function runStartTimer() { if (runTimerRef.current) clearInterval(runTimerRef.current); runTimerRef.current = setInterval(() => { setRunElapsed(e => e + 1); }, 1000); } function runStopTimer() { if (runTimerRef.current) { clearInterval(runTimerRef.current); runTimerRef.current = null; } } function handleRunStart(sportType = "run") { runStatusRef.current = "active"; runActivityTypeRef.current = sportType || "run"; setRunStatus("active"); setRunElapsed(0); setRunDistanceKm(0); setRunGpsError(null); setRunAccuracy(null); setRunGpsStatus("acquiring"); setRunLiveSpeed(0); setRunMaxSpeed(0); setRunElevationGain(0); setRunShareCardUrl(null); setRunShareStyle("dark"); runMaxSpeedRef.current = 0; runLastAltitudeRef.current = null; runStartTimeRef.current = new Date(); runLastAcceptedPointRef.current = null; smoothedMarkerPosRef.current = null; runPathRef.current = []; lastGpsMotionRef.current = 0; runStartWatch(sportType); runStartTimer(); requestWakeLock(); } function handleRunPause() { runStatusRef.current = "paused"; setRunStatus("paused"); runStopTimer(); releaseWakeLock(); } function handleRunResume() { runStatusRef.current = "active"; setRunStatus("active"); runStartTimer(); requestWakeLock(); } function handleRunDiscard() { runStatusRef.current = "idle"; setRunStatus("idle"); runStopTimer(); releaseWakeLock(); setRunElapsed(0); setRunDistanceKm(0); setRunLiveSpeed(0); setRunMaxSpeed(0); setRunElevationGain(0); runPathRef.current = []; runLastAcceptedPointRef.current = null; } function handleRunFinish() { runStatusRef.current = "finished"; setRunStatus("finished"); runStopTimer(); releaseWakeLock(); if (runWatchIdRef.current !== null && navigator.geolocation) { navigator.geolocation.clearWatch(runWatchIdRef.current); runWatchIdRef.current = null; } } function handleRunChangeStyle(style) { setRunShareStyle(style); const liveDist = runDistanceKm > 0 ? runDistanceKm : 0; const paceMinPerKm = liveDist >= 0.03 && runElapsed > 0 ? runElapsed / 60 / liveDist : 0; setRunShareCardUrl(drawShareCard({ distanceKm: liveDist, elapsed: runElapsed, paceMinPerKm, path: runPathRef.current, style })); } function handleRunReset() { runStatusRef.current = "idle"; setRunStatus("idle"); setRunElapsed(0); setRunDistanceKm(0); setRunGpsError(null); setRunAccuracy(null); setRunGpsStatus("acquiring"); setRunLiveSpeed(0); setRunMaxSpeed(0); setRunElevationGain(0); setRunShareCardUrl(null); runPathRef.current = []; runLastAcceptedPointRef.current = null; releaseWakeLock(); if (runWatchIdRef.current !== null && navigator.geolocation) { navigator.geolocation.clearWatch(runWatchIdRef.current); runWatchIdRef.current = null; } if (runTimerRef.current) { clearInterval(runTimerRef.current); runTimerRef.current = null; } } const [messages, setMessages] = useState([]); const [input, setInput] = useState(""); const [loading, setLoading] = useState(false); const remaining = { calories: Math.max(0, Math.round(goals.calories - totals.calories)), protein: Math.max(0, Math.round(goals.protein - totals.protein)), carbs: Math.max(0, Math.round(goals.carbs - totals.carbs)), fat: Math.max(0, Math.round(goals.fat - totals.fat)) };// 1. Initial auth / session / profile verification loading state
       if (authChecking || authPhase === "INITIAL_CHECK") { return/*#__PURE__*/React.createElement(AppLoadingScreen, { message: profileLoadingMsg }); }// 2. Backend database or network failure screen (Requirement 4 & 5)
       if (authPhase === "BACKEND_ERROR") { return/*#__PURE__*/React.createElement(BackendErrorScreen, { errorMessage: backendError, onRetry: () => { setBackendError(null); setProfileLoadingMsg("Retrying database connection..."); setAuthChecking(true); setAuthPhase("INITIAL_CHECK"); setRetryNonce(n => n + 1); }, onSignOut: handleSignOut }); }// 3. User authenticated via Google or email, but no profile or profile incomplete (Requirement 2, 3 & 4)
-      if (authPhase === "CREATE_PROFILE" || authPhase === "COMPLETE_PROFILE") { return/*#__PURE__*/React.createElement(AthleteProfileSetupScreen, { key: currentUser?.id || "athlete-profile-setup", user: currentUser, initialProfile: profile, isCompleteMode: authPhase === "COMPLETE_PROFILE", onProfileSaved: savedProfile => { setProfile(savedProfile); const activeUser = currentUser || { id: (typeof localStorage !== "undefined" && localStorage.getItem("stoke_current_user_id")) || ("athlete-" + Date.now().toString(36)), email: savedProfile?.email || "athlete@stoke.app" }; setCurrentUser(activeUser); if (typeof localStorage !== "undefined") { localStorage.setItem("stoke_onboarding_completed", "true"); localStorage.setItem("stoke_profile", JSON.stringify(savedProfile)); localStorage.setItem("stoke_authed", "true"); localStorage.setItem("stoke_current_user_id", activeUser.id); localStorage.setItem("stoke_userPhone", activeUser.email); } setAuthed(true); setTab("home"); setAuthPhase("APP"); setAuthChecking(false); }, onSignOut: handleSignOut }); }// 4. Onboarding welcome carousel
+      if (authPhase === "CREATE_PROFILE" || authPhase === "COMPLETE_PROFILE") { return/*#__PURE__*/React.createElement(AthleteProfileSetupScreen, { key: currentUser?.id || "athlete-profile-setup", user: currentUser, initialProfile: profile, isCompleteMode: authPhase === "COMPLETE_PROFILE", onProfileSaved: savedProfile => { setProfile(savedProfile); const activeUser = currentUser || { id: (typeof localStorage !== "undefined" && localStorage.getItem("stoke_current_user_id")) || ("athlete-" + Date.now().toString(36)), email: savedProfile?.email || "athlete@stoke.app" }; setCurrentUser(activeUser); if (typeof localStorage !== "undefined") { localStorage.setItem("stoke_onboarding_completed", "true"); localStorage.setItem("stoke_profile", JSON.stringify(savedProfile)); localStorage.setItem("stoke_authed", "true"); localStorage.setItem("stoke_current_user_id", activeUser.id); localStorage.setItem("stoke_userPhone", activeUser.email || activeUser.phone || savedProfile?.email || ""); } setAuthed(true); setTab("home"); setAuthPhase("APP"); setAuthChecking(false); }, onSignOut: handleSignOut }); }// 4. Onboarding welcome carousel
       if (showWelcome && authPhase === "AUTH_REQUIRED") { return/*#__PURE__*/React.createElement(WelcomeCarousel, { onSignUp: () => { setAuthMode("signup"); setShowWelcome(false); }, onLogIn: () => { setAuthMode("signin"); setShowWelcome(false); }, onPhoneLogin: () => { setAuthMode("phone"); setShowWelcome(false); } }); }// 5. Unauthenticated user login / sign-up screen
       if (!authed || !currentUser || authPhase === "AUTH_REQUIRED") { return/*#__PURE__*/React.createElement(AuthScreen, { onSignIn: handleSignIn, initialMode: authMode, authError: backendError, onClearError: () => setBackendError(null) }); } return/*#__PURE__*/React.createElement("div", { style: { background: "transparent", minHeight: "100vh", height: "100dvh", overflow: "hidden", fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter', sans-serif", display: "flex", flexDirection: "column" } },/*#__PURE__*/React.createElement("div", { style: { maxWidth: 480, width: "100%", margin: "0 auto", display: "flex", flexDirection: "column", height: "100%", position: "relative" } },/*#__PURE__*/React.createElement("div", { style: { flex: 1, overflowY: tab === "run" ? "hidden" : "auto", WebkitOverflowScrolling: "touch", padding: tab === "run" ? 0 : "calc(16px + env(safe-area-inset-top, 44px)) 16px calc(115px + env(safe-area-inset-bottom, 34px))", display: "flex", flexDirection: "column", position: "relative" } }, tab === "home" &&/*#__PURE__*/React.createElement(HomeScreen, { totals: totals, calPct: calPct, goals: goals, workoutDay: week[TODAY_KEY], workoutLog: logs[TODAY_KEY], lastRun: runs[0], profileName: profile.name, water: water, setWater: handleSetWater, onNavigate: handleNavigate, meals: meals, mealSlots: mealSlots, addItem: addItem, logs: logs, runs: runs, profile: profile, setProfile: setProfile, week: week, remaining: remaining, selectedDate: selectedDate, onSelectDate: setSelectedDate, userXp: userXp, onOpenCoach: (query) => { setCoachInitialQuery(query || ""); setIsCoachOpen(true); } }), tab === "nutrition" &&/*#__PURE__*/React.createElement(NutritionScreen, { meals: meals, mealSlots: mealSlots, addMealSlot: addMealSlot, removeMealSlot: removeMealSlot, water: water, setWater: handleSetWater, addItem: addItem, removeItem: removeItem, totals: totals, calPct: calPct, goals: goals, onBack: handleBack, onNavigate: handleNavigate, selectedDate: selectedDate, onSelectDate: setSelectedDate }), tab === "workout" &&/*#__PURE__*/React.createElement(WorkoutScreen, { week: week, programKey: programKey, onProgramChange: switchProgram, activeDay: activeDay, setActiveDay: setActiveDay, logs: logs, updateSet: updateSet, addSet: addSet, toggleComplete: toggleComplete, onNavigate: handleNavigate, onBack: handleBack, profile: profile }), tab === "goals" &&/*#__PURE__*/React.createElement(BodyGoalsScreen, { profile: profile, setProfile: setProfile, goals: goals, totals: totals, onNavigate: handleNavigate, onBack: handleBack, currentUser: currentUser, meals: meals, addItem: addItem }), tab === "run" &&/*#__PURE__*/React.createElement(RunScreen, { profile: profile, runs: runs, setRuns: setRuns, status: runStatus, elapsed: runElapsed, distanceKm: runDistanceKm, setDistanceKm: setRunDistanceKm, gpsError: runGpsError, accuracy: runAccuracy, gpsStatus: runGpsStatus, liveSpeed: runLiveSpeed, maxSpeed: runMaxSpeed, elevationGain: runElevationGain, shareCardUrl: runShareCardUrl, shareStyle: runShareStyle, onChangeStyle: handleRunChangeStyle, pathRef: runPathRef, handleStart: handleRunStart, handlePause: handleRunPause, handleResume: handleRunResume, handleFinish: handleRunFinish, handleReset: handleRunReset, handleDiscard: handleRunDiscard, liveGpsPos: runLiveGpsPos, runStartTimeRef: runStartTimeRef, onNavigate: handleNavigate, onBack: handleBack, currentUser: currentUser }), (tab === "more" || tab === "profile") &&/*#__PURE__*/React.createElement(MoreHubScreen, { profile: profile, setProfile: setProfile, goals: goals, userPhone: userPhone, onSignOut: handleSignOut, onSwitchAccount: handleSignIn, totals: totals, onNavigate: handleNavigate, onBack: handleBack, currentUser: currentUser, onOpenSupabaseModal: () => setShowSupabaseModal(true) })), tab !== "run" && !isCoachOpen &&/*#__PURE__*/React.createElement("div", { style: { position: "absolute", bottom: 0, left: 0, right: 0, padding: "4px 16px calc(12px + env(safe-area-inset-bottom, 24px)) 16px", background: "transparent", zIndex: 90, pointerEvents: "none" } },/*#__PURE__*/React.createElement("div", { style: { position: "relative", display: "flex", background: "var(--bottom-bar-bg, rgba(255, 255, 255, 0.05))", backdropFilter: "blur(24px) saturate(190%)", WebkitBackdropFilter: "blur(24px) saturate(190%)", border: "1px solid var(--bottom-bar-border, rgba(255, 255, 255, 0.12))", borderRadius: 999, padding: 6, boxShadow: "0 8px 32px 0 rgba(0, 0, 0, 0.12), inset 0 1px 1px 0 rgba(255, 255, 255, 0.12)", pointerEvents: "auto" } },/*#__PURE__*/React.createElement("div", { style: { position: "absolute", top: 6, bottom: 6, left: `calc(${TABS.findIndex(t => t.key === tab) / TABS.length * 100}% + 6px)`, width: `calc(${100 / TABS.length}% - 12px)`, borderRadius: 999, background: "var(--bottom-bar-pill, rgba(35, 117, 71, 0.12))", border: "1px solid rgba(35, 117, 71, 0.25)", boxShadow: "0 2px 10px rgba(35, 117, 71, 0.15)", transition: "left 0.45s cubic-bezier(0.34, 1.56, 0.64, 1)" } }), TABS.map(t =>/*#__PURE__*/React.createElement("button", { key: t.key, onClick: () => handleTabClick(t.key), style: { flex: 1, background: "none", border: "none", padding: "10px 0 8px", cursor: "pointer", color: tab === t.key ? "var(--btn-primary-bg)" : "var(--text-muted)", display: "flex", flexDirection: "column", alignItems: "center", gap: 2, position: "relative", zIndex: 1 } },/*#__PURE__*/React.createElement("span", { style: { position: "relative", display: "flex" } },/*#__PURE__*/React.createElement(NavIcon, { name: t.icon, size: 19 }), t.key === "run" && runStatus === "active" &&/*#__PURE__*/React.createElement("span", { style: { position: "absolute", top: -2, right: -6, width: 8, height: 8, borderRadius: "50%", background: TOKENS.ember, border: "1.5px solid rgba(22,27,36,0.9)" } })),/*#__PURE__*/React.createElement("span", { style: { fontSize: 9.5, fontWeight: 600 } }, t.label))))), isCoachOpen &&/*#__PURE__*/React.createElement("div", { style: { position: "fixed", inset: 0, zIndex: 100000, background: "var(--surface-primary)", display: "flex", flexDirection: "column" } },/*#__PURE__*/React.createElement("div", { style: { maxWidth: 480, width: "100%", margin: "0 auto", height: "100%", display: "flex", flexDirection: "column", padding: "max(12px, env(safe-area-inset-top, 12px)) 14px max(14px, env(safe-area-inset-bottom, 24px))" } },/*#__PURE__*/React.createElement(CoachScreen, { remaining: remaining, goals: goals, totals: totals, meals: meals, week: week, logs: logs, runs: runs, activeDay: TODAY_KEY, profile: profile, onNavigate: t => { setIsCoachOpen(false); handleNavigate(t); }, onBack: () => setIsCoachOpen(false), addItem: addItem, initialQuery: coachInitialQuery }))),/*#__PURE__*/React.createElement(SupabaseSettingsModal, { isOpen: showSupabaseModal, onClose: () => setShowSupabaseModal(false) })));
     } class StokeErrorBoundary extends React.Component { constructor(props) { super(props); this.state = { hasError: false, error: null, errorInfo: null }; } static getDerivedStateFromError(error) { return { hasError: true, error }; } componentDidCatch(error, errorInfo) { this.setState({ error, errorInfo }); console.error("Stoke Root Error Boundary Caught:", error, errorInfo); } render() { if (this.state.hasError) { return/*#__PURE__*/React.createElement("div", { id: "stoke-render-error", style: { padding: 24, background: "#14171F", color: "#FF6B6B", fontFamily: "monospace", zIndex: 999999 } },/*#__PURE__*/React.createElement("h2", null, "Application Render Error"),/*#__PURE__*/React.createElement("pre", null, String(this.state.error?.stack || this.state.error))); } return this.props.children; } }

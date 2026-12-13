@@ -1270,7 +1270,7 @@ async function dbSendPhoneOtp(phoneInput, countryCode = "+91", userProfile = nul
     };
   }
 
-  const rateCheck = checkAuthRateLimit("otp_send_" + e164, 5, 5 * 60 * 1000);
+  const rateCheck = checkAuthRateLimit("otp_send_" + e164, 5, 5 * 60 * 1000, true);
   if (!rateCheck.allowed) {
     return {
       data: null,

@@ -223,7 +223,21 @@ export default async function handler(req, res) {
     // -------------------------------------------------------------------------
     // 3. PAYLOAD & IMAGE VALIDATION
     // -------------------------------------------------------------------------
-    const { scanId = `scan_${Date.now()}`, base64, mimeType = 'image/jpeg' } = req.body || {};
+    let bodyObj = req.body;
+    if (typeof bodyObj === 'string') {
+      try { bodyObj = JSON.parse(bodyObj); } catch { bodyObj = {}; }
+    }
+    const { scanId = `scan_${Date.now()}`, base64: rawBase64, imageBase64, mimeType = 'image/jpeg' } = bodyObj || {};
+    let base64 = typeof rawBase64 === 'string' && rawBase64 ? rawBase64 : (typeof imageBase64 === 'string' ? imageBase64 : '');
+    let effectiveMime = String(mimeType || 'image/jpeg');
+
+    if (base64.startsWith('data:')) {
+      const m = base64.match(/^data:([^;]+);base64,(.+)$/i);
+      if (m) {
+        effectiveMime = m[1];
+        base64 = m[2];
+      }
+    }
 
     if (!base64 || typeof base64 !== 'string' || base64.trim() === '') {
       return res.status(400).json({
@@ -233,7 +247,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const cleanMime = mimeType.toLowerCase().trim();
+    const cleanMime = effectiveMime.toLowerCase().trim() === 'image/jpg' ? 'image/jpeg' : effectiveMime.toLowerCase().trim();
     if (!ALLOWED_MIME_TYPES.has(cleanMime)) {
       return res.status(400).json({
         success: false,
@@ -242,18 +256,17 @@ export default async function handler(req, res) {
       });
     }
 
-    if (base64.length > 5 * 1024 * 1024) {
-      return res.status(400).json({
+    if (base64.length > 3.5 * 1024 * 1024) {
+      return res.status(413).json({
         success: false,
         scanId,
-        error: 'Photo is too large for AI processing. Please upload an image under 5MB.'
+        error: 'Photo is too large for AI processing. Please capture or choose a smaller photo under 3MB.'
       });
     }
 
     // -------------------------------------------------------------------------
-    // 4. INTELLIGENT KEY DETECTION
+    // 4. INTELLIGENT KEY DETECTION & SAFE JSON EXTRACTION
     // -------------------------------------------------------------------------
-    // Resolve single keys: BEDROCK_API_KEY, CLAUDE_API_KEY, ANTHROPIC_API_KEY, AI_API_KEY, GEMINI_API_KEY
     const rawSingleKey = (
       process.env.BEDROCK_API_KEY ||
       process.env.CLAUDE_API_KEY ||
@@ -268,267 +281,116 @@ export default async function handler(req, res) {
     const awsRegion = (process.env.AWS_REGION || process.env.AWS_BEDROCK_REGION || 'us-east-1').trim();
     const awsSessionToken = (process.env.AWS_SESSION_TOKEN || '').trim();
 
-    const geminiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || (rawSingleKey.startsWith('AIza') ? rawSingleKey : '')).trim();
+    const geminiKey = (
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      ((rawSingleKey.startsWith('AIza') || rawSingleKey.startsWith('AQ.')) ? rawSingleKey : '')
+    ).trim();
 
-    // Determine key classification
     const isBedrockBearerKey = Boolean(rawSingleKey && (rawSingleKey.startsWith('ABSK') || rawSingleKey.startsWith('bedrock-') || process.env.BEDROCK_API_KEY || process.env.AWS_BEARER_TOKEN_BEDROCK));
-    const isAnthropicDirectKey = Boolean(rawSingleKey && (rawSingleKey.startsWith('sk-ant-') || rawSingleKey.startsWith('sk-') || process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY));
+    const isAnthropicDirectKey = Boolean(
+      (process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY || rawSingleKey).trim().startsWith('sk-ant-') ||
+      ((process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY || '').trim().length > 10 && !isBedrockBearerKey && !geminiKey)
+    );
     const hasBedrockSigV4 = Boolean(awsAccessKey && awsSecretKey && awsAccessKey.length > 8 && awsSecretKey.length > 15);
     const hasGemini = Boolean(geminiKey && geminiKey.length > 10 && !geminiKey.includes('your_gemini_api_key'));
 
-    if (!isBedrockBearerKey && !isAnthropicDirectKey && !hasBedrockSigV4 && !hasGemini && !rawSingleKey) {
+    if (!isBedrockBearerKey && !isAnthropicDirectKey && !hasBedrockSigV4 && !hasGemini) {
       return res.status(500).json({
         success: false,
         scanId,
         requiresApiKey: true,
         configured: false,
-        error: 'Vision AI key is not configured. Please add your key as CLAUDE_API_KEY, BEDROCK_API_KEY, or GEMINI_API_KEY in your Vercel project environment variables.'
+        error: 'Vision AI key is not configured on the server. Set GEMINI_API_KEY, ANTHROPIC_API_KEY, or BEDROCK_API_KEY in environment variables.'
       });
     }
 
-    const systemPrompt = `You are STOKE Vision AI, an expert food recognition and nutrition system. Analyze the meal photo and output ONLY valid JSON matching this schema: {"items": [{"name": "Food Name", "grams": 150, "calories": 250, "protein": 20, "carbs": 30, "fat": 5, "fiber": 3, "dietType": "veg"|"nonveg", "confidence": 95}], "disclaimer": "Nutritional estimates based on visual volume."}. Ensure calories and macros are realistic estimates for the visual portions. No markdown fences, no explanations outside the JSON.`;
+    const systemPrompt = `You are STOKE Vision AI, an expert food recognition and sports nutrition system.
+Analyze this meal photo and identify every distinct food item visible on the plate or bowl (Indian, South Asian, and global dishes).
+Respond with ONLY valid JSON adhering to this exact schema (no markdown code fences, no extra prose):
+{
+  "items": [
+    {
+      "name": "Food Name",
+      "grams": 150,
+      "calories": 250,
+      "protein": 20,
+      "carbs": 30,
+      "fat": 5,
+      "fiber": 3,
+      "per100g": { "calories": 167, "protein": 13.3, "carbs": 20.0, "fat": 3.3, "fiber": 2.0 },
+      "dietType": "veg",
+      "confidence": 92
+    }
+  ],
+  "disclaimer": "Nutritional values are estimates based on visual portion estimation."
+}`;
 
-    // -------------------------------------------------------------------------
-    // 5A. AWS BEDROCK RUNTIME VIA API KEY (Bearer Token / ABSK...)
-    // -------------------------------------------------------------------------
-    if (isBedrockBearerKey || (rawSingleKey && !isAnthropicDirectKey && !rawSingleKey.startsWith('AIza'))) {
-      const bedrockModels = [
-        process.env.BEDROCK_MODEL_ID,
-        'us.anthropic.claude-3-5-sonnet-20241022-v2:0',
-        'anthropic.claude-3-5-sonnet-20241022-v2:0',
-        'us.anthropic.claude-3-5-haiku-20241022-v1:0',
-        'anthropic.claude-3-haiku-20240307-v1:0'
-      ].filter(Boolean);
-
-      const bedrockPayload = JSON.stringify({
-        anthropic_version: 'bedrock-2023-05-31',
-        max_tokens: 1200,
-        system: systemPrompt,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              {
-                type: 'image',
-                source: {
-                  type: 'base64',
-                  media_type: cleanMime,
-                  data: base64
-                }
-              },
-              {
-                type: 'text',
-                text: 'Identify all visible foods and return structured JSON nutrition data.'
-              }
-            ]
-          }
-        ]
-      });
-
-      let bedrockLastError = '';
-      const candidateRegions = Array.from(new Set([awsRegion, 'us-east-1', 'us-west-2', 'ap-south-1', 'eu-central-1']));
-      
-      for (const reg of candidateRegions) {
-        for (const bModel of bedrockModels) {
-          try {
-            const endpoint = `https://bedrock-runtime.${reg}.amazonaws.com/model/${encodeURIComponent(bModel)}/invoke`;
-            const bResponse = await fetch(endpoint, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${rawSingleKey}`
-              },
-              body: bedrockPayload,
-              signal: AbortSignal.timeout(25000)
-            });
-
-            if (bResponse.ok) {
-              const bData = await bResponse.json();
-              const rawText = (bData.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
-              let cleanText = rawText.trim();
-              if (cleanText.startsWith('```json')) cleanText = cleanText.slice(7);
-              if (cleanText.startsWith('```')) cleanText = cleanText.slice(3);
-              if (cleanText.endsWith('```')) cleanText = cleanText.slice(0, -3);
-              cleanText = cleanText.trim();
-
-              const parsedResult = JSON.parse(cleanText);
-              return res.status(200).json({
-                success: true,
-                scanId,
-                userId,
-                items: parsedResult.items || [],
-                disclaimer: parsedResult.disclaimer || 'Nutritional estimates powered by AWS Bedrock Claude 3.5 Vision AI.',
-                source: 'stoke_backend_aws_bedrock_apikey',
-                model: bModel,
-                region: reg
-              });
-            } else {
-              const errBody = await bResponse.text();
-              bedrockLastError = `Bedrock (${bModel} in ${reg}) HTTP ${bResponse.status}: ${errBody.substring(0, 200)}`;
-              console.warn('[Bedrock Bearer Error]:', bedrockLastError);
-            }
-          } catch (bKeyErr) {
-            bedrockLastError = `Bedrock (${bModel} in ${reg}) fetch error: ${bKeyErr.message}`;
-            console.warn('[Bedrock Bearer Exception]:', bedrockLastError);
-          }
-        }
+    function parseAndNormalizeVisionJson(rawText) {
+      if (!rawText || typeof rawText !== 'string') {
+        throw new Error('Vision model returned an empty response.');
       }
+      let cleaned = rawText.trim();
+      cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const objMatch = cleaned.match(/\{[\s\S]*\}/);
+      const arrMatch = !objMatch ? cleaned.match(/\[[\s\S]*\]/) : null;
+      const jsonStr = objMatch ? objMatch[0] : (arrMatch ? arrMatch[0] : '');
+      if (!jsonStr) {
+        throw new Error('Vision model did not return structured JSON.');
+      }
+      const parsed = JSON.parse(jsonStr);
+      const rawItems = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.items) ? parsed.items : []);
+      const items = rawItems
+        .filter(it => it && typeof it === 'object' && String(it.name || '').trim())
+        .map(it => {
+          const g = Math.max(1, Math.min(2500, Math.round(Number(it.grams) || 100)));
+          const rawCal = Math.max(0, Number(it.calories));
+          const rawP = Math.max(0, Number(it.protein));
+          const rawC = Math.max(0, Number(it.carbs));
+          const rawF = Math.max(0, Number(it.fat));
+          const rawFib = Math.max(0, Number(it.fiber));
+          const p100 = it.per100g && typeof it.per100g === 'object' ? {
+            calories: Math.max(0, Math.round((Number(it.per100g.calories) || 0) * 10) / 10),
+            protein: Math.max(0, Math.round((Number(it.per100g.protein) || 0) * 10) / 10),
+            carbs: Math.max(0, Math.round((Number(it.per100g.carbs) || 0) * 10) / 10),
+            fat: Math.max(0, Math.round((Number(it.per100g.fat) || 0) * 10) / 10),
+            fiber: Math.max(0, Math.round((Number(it.per100g.fiber) || 0) * 10) / 10)
+          } : {
+            calories: Math.round(((isFinite(rawCal) ? rawCal : 120) / g * 100) * 10) / 10,
+            protein: Math.round(((isFinite(rawP) ? rawP : 5) / g * 100) * 10) / 10,
+            carbs: Math.round(((isFinite(rawC) ? rawC : 15) / g * 100) * 10) / 10,
+            fat: Math.round(((isFinite(rawF) ? rawF : 3) / g * 100) * 10) / 10,
+            fiber: Math.round(((isFinite(rawFib) ? rawFib : 1) / g * 100) * 10) / 10
+          };
+          const rawConf = Number(it.confidence);
+          const normConf = !isFinite(rawConf) || rawConf <= 0 ? 85 : (rawConf <= 1 ? Math.round(rawConf * 100) : Math.min(99, Math.round(rawConf)));
+          return {
+            name: String(it.name).trim(),
+            grams: g,
+            calories: Math.round(p100.calories * g / 100),
+            protein: Math.round((p100.protein * g / 100) * 10) / 10,
+            carbs: Math.round((p100.carbs * g / 100) * 10) / 10,
+            fat: Math.round((p100.fat * g / 100) * 10) / 10,
+            fiber: Math.round((p100.fiber * g / 100) * 10) / 10,
+            per100g: p100,
+            dietType: String(it.dietType || '').toLowerCase().includes('non') ? 'nonveg' : 'veg',
+            confidence: normConf,
+            needsConfirmation: Boolean(it.needsConfirmation || normConf < 60)
+          };
+        });
+      return {
+        items,
+        disclaimer: (!Array.isArray(parsed) && parsed.disclaimer) ? String(parsed.disclaimer) : 'Nutritional estimates based on visual volume estimation.'
+      };
     }
 
-    // -------------------------------------------------------------------------
-    // 5B. ANTHROPIC CLAUDE DIRECT API PIPELINE (If key starts with sk-ant- or sk-)
-    // -------------------------------------------------------------------------
-    if (isAnthropicDirectKey || rawSingleKey.startsWith('sk-')) {
-      const claudeKey = rawSingleKey || process.env.ANTHROPIC_API_KEY;
-      const claudeModels = ['claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022'];
-      for (const cModel of claudeModels) {
-        try {
-          const claudeResponse = await fetch('https://api.anthropic.com/v1/messages', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-api-key': claudeKey,
-              'anthropic-version': '2023-06-01'
-            },
-            body: JSON.stringify({
-              model: cModel,
-              max_tokens: 1200,
-              system: systemPrompt,
-              messages: [
-                {
-                  role: 'user',
-                  content: [
-                    {
-                      type: 'image',
-                      source: {
-                        type: 'base64',
-                        media_type: cleanMime,
-                        data: base64
-                      }
-                    },
-                    {
-                      type: 'text',
-                      text: 'Identify all visible foods and return structured JSON nutrition data.'
-                    }
-                  ]
-                }
-              ]
-            }),
-            signal: AbortSignal.timeout(25000)
-          });
-
-          if (claudeResponse.ok) {
-            const cData = await claudeResponse.json();
-            const rawText = (cData.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
-            let cleanText = rawText.trim();
-            if (cleanText.startsWith('```json')) cleanText = cleanText.slice(7);
-            if (cleanText.startsWith('```')) cleanText = cleanText.slice(3);
-            if (cleanText.endsWith('```')) cleanText = cleanText.slice(0, -3);
-            cleanText = cleanText.trim();
-
-            const parsedResult = JSON.parse(cleanText);
-            return res.status(200).json({
-              success: true,
-              scanId,
-              userId,
-              items: parsedResult.items || [],
-              disclaimer: parsedResult.disclaimer || 'Nutritional estimates powered by Anthropic Claude 3.5 Vision AI.',
-              source: 'stoke_backend_claude',
-              model: cModel
-            });
-          }
-        } catch (claudeErr) {
-          console.warn(`[Claude Vision Notice] Model ${cModel}:`, claudeErr.message);
-        }
-      }
-    }
+    const providerErrors = [];
 
     // -------------------------------------------------------------------------
-    // 5C. AWS BEDROCK SIGV4 PIPELINE (If Access Key + Secret Key Provided)
-    // -------------------------------------------------------------------------
-    if (hasBedrockSigV4) {
-      const bedrockModels = [
-        process.env.BEDROCK_MODEL_ID,
-        'us.anthropic.claude-3-5-sonnet-20241022-v2:0',
-        'anthropic.claude-3-5-sonnet-20241022-v2:0',
-        'us.anthropic.claude-3-5-haiku-20241022-v1:0',
-        'anthropic.claude-3-haiku-20240307-v1:0'
-      ].filter(Boolean);
-
-      const bedrockPayload = JSON.stringify({
-        anthropic_version: 'bedrock-2023-05-31',
-        max_tokens: 1200,
-        system: systemPrompt,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              {
-                type: 'image',
-                source: {
-                  type: 'base64',
-                  media_type: cleanMime,
-                  data: base64
-                }
-              },
-              {
-                text: 'Identify all visible foods and return structured JSON nutrition data.'
-              }
-            ]
-          }
-        ]
-      });
-
-      for (const bModel of bedrockModels) {
-        try {
-          const signed = signBedrockRequest({
-            accessKey: awsAccessKey,
-            secretKey: awsSecretKey,
-            sessionToken: awsSessionToken,
-            region: awsRegion,
-            modelId: bModel,
-            payload: bedrockPayload
-          });
-
-          const bResponse = await fetch(signed.endpoint, {
-            method: 'POST',
-            headers: signed.headers,
-            body: bedrockPayload,
-            signal: AbortSignal.timeout(28000)
-          });
-
-          if (bResponse.ok) {
-            const bData = await bResponse.json();
-            const rawText = (bData.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
-            let cleanText = rawText.trim();
-            if (cleanText.startsWith('```json')) cleanText = cleanText.slice(7);
-            if (cleanText.startsWith('```')) cleanText = cleanText.slice(3);
-            if (cleanText.endsWith('```')) cleanText = cleanText.slice(0, -3);
-            cleanText = cleanText.trim();
-
-            const parsedResult = JSON.parse(cleanText);
-            return res.status(200).json({
-              success: true,
-              scanId,
-              userId,
-              items: parsedResult.items || [],
-              disclaimer: parsedResult.disclaimer || 'Nutritional estimates powered by AWS Bedrock Claude 3.5 Vision AI.',
-              source: 'stoke_backend_aws_bedrock_sigv4',
-              model: bModel,
-              region: awsRegion
-            });
-          }
-        } catch (bErr) {
-          console.warn(`[Bedrock SigV4 Notice] Model ${bModel}:`, bErr.message);
-        }
-      }
-    }
-
-    // -------------------------------------------------------------------------
-    // 5D. GOOGLE GEMINI PIPELINE
+    // 5A. PRIMARY GOOGLE GEMINI PIPELINE (Fast multimodal JSON extraction)
     // -------------------------------------------------------------------------
     if (hasGemini) {
-      const candidateModels = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+      const candidateModels = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
       const payload = {
         systemInstruction: {
           parts: [{ text: systemPrompt }]
@@ -543,18 +405,17 @@ export default async function handler(req, res) {
                 }
               },
               {
-                text: 'Identify all visible foods and return structured JSON nutrition data.'
+                text: 'Identify all visible food items on this plate and return structured JSON nutrition data.'
               }
             ]
           }
         ],
         generationConfig: {
           responseMimeType: 'application/json',
-          temperature: 0.2
+          thinkingConfig: { thinkingLevel: 'MINIMAL' }
         }
       };
 
-      let lastError = '';
       for (const model of candidateModels) {
         try {
           const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
@@ -562,55 +423,221 @@ export default async function handler(req, res) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(20000)
+            signal: AbortSignal.timeout(8000)
           });
 
           if (!response.ok) {
             const errBody = await response.text();
-            let parsedMsg = errBody;
+            let parsedMsg = errBody.slice(0, 160);
             try {
               const parsed = JSON.parse(errBody);
               if (parsed.error?.message) parsedMsg = parsed.error.message;
             } catch { }
-            lastError = `Model ${model} returned HTTP ${response.status}: ${parsedMsg}`;
+            providerErrors.push(`Gemini(${model}) HTTP ${response.status}: ${parsedMsg}`);
+            if (response.status === 401 || response.status === 403) break;
             continue;
           }
 
           const data = await response.json();
-          const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-          let cleanText = rawText.trim();
-          if (cleanText.startsWith('```json')) cleanText = cleanText.slice(7);
-          if (cleanText.startsWith('```')) cleanText = cleanText.slice(3);
-          if (cleanText.endsWith('```')) cleanText = cleanText.slice(0, -3);
-          cleanText = cleanText.trim();
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          const nonThoughtText = parts
+            .filter(p => p && !p.thought && typeof p.text === 'string')
+            .map(p => p.text)
+            .join('\n') || parts.map(p => p?.text || '').join('\n');
 
-          const parsedResult = JSON.parse(cleanText);
+          const normalized = parseAndNormalizeVisionJson(nonThoughtText);
+          if (normalized.items.length === 0) {
+            return res.status(422).json({
+              success: false,
+              scanId,
+              error: 'No recognizable food items were detected in this photo. Try a clearer, well-lit meal photo or add items manually.',
+              items: []
+            });
+          }
+
           return res.status(200).json({
             success: true,
             scanId,
             userId,
-            items: parsedResult.items || [],
-            disclaimer: parsedResult.disclaimer || 'Nutritional estimates based on visual volume estimation.',
+            items: normalized.items,
+            disclaimer: normalized.disclaimer,
             source: 'stoke_backend_gemini',
             model
           });
         } catch (err) {
-          lastError = err.message;
+          providerErrors.push(`Gemini(${model}): ${err.message}`);
         }
       }
-
-      return res.status(502).json({
-        success: false,
-        scanId,
-        error: `Vision AI processing failed: ${lastError}`,
-        items: []
-      });
     }
 
-    return res.status(500).json({
+    // -------------------------------------------------------------------------
+    // 5B. ANTHROPIC CLAUDE DIRECT API FALLBACK
+    // -------------------------------------------------------------------------
+    const anthropicKey = (process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY || (rawSingleKey.startsWith('sk-ant-') ? rawSingleKey : '')).trim();
+    if (isAnthropicDirectKey && anthropicKey) {
+      const claudeModels = ['claude-sonnet-4-5-20250929', 'claude-haiku-4-5-20251001', 'claude-3-7-sonnet-20250219'];
+      for (const cModel of claudeModels) {
+        try {
+          const claudeResponse = await fetch('https://api.anthropic.com/v1/messages', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-api-key': anthropicKey,
+              'anthropic-version': '2023-06-01'
+            },
+            body: JSON.stringify({
+              model: cModel,
+              max_tokens: 1200,
+              system: systemPrompt,
+              messages: [
+                {
+                  role: 'user',
+                  content: [
+                    { type: 'image', source: { type: 'base64', media_type: cleanMime, data: base64 } },
+                    { type: 'text', text: 'Identify all visible foods and return structured JSON nutrition data.' }
+                  ]
+                }
+              ]
+            }),
+            signal: AbortSignal.timeout(7000)
+          });
+
+          if (claudeResponse.ok) {
+            const cData = await claudeResponse.json();
+            const rawText = (cData.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+            const normalized = parseAndNormalizeVisionJson(rawText);
+            if (normalized.items.length === 0) {
+              return res.status(422).json({
+                success: false,
+                scanId,
+                error: 'No recognizable food items were detected in this photo. Try a clearer photo or add items manually.',
+                items: []
+              });
+            }
+            return res.status(200).json({
+              success: true,
+              scanId,
+              userId,
+              items: normalized.items,
+              disclaimer: normalized.disclaimer,
+              source: 'stoke_backend_claude',
+              model: cModel
+            });
+          } else {
+            const errTxt = await claudeResponse.text();
+            providerErrors.push(`Anthropic(${cModel}) HTTP ${claudeResponse.status}: ${errTxt.slice(0, 120)}`);
+            if (claudeResponse.status === 401 || claudeResponse.status === 403) break;
+          }
+        } catch (claudeErr) {
+          providerErrors.push(`Anthropic(${cModel}): ${claudeErr.message}`);
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5C. AWS BEDROCK FALLBACK (Active Claude 3.7 / 4 / 4.5 models, fast fail)
+    // -------------------------------------------------------------------------
+    if (isBedrockBearerKey || hasBedrockSigV4) {
+      const bedrockModels = [
+        process.env.BEDROCK_MODEL_ID,
+        'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+        'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+        'us.anthropic.claude-3-7-sonnet-20250219-v1:0'
+      ].filter(Boolean);
+
+      const bedrockPayload = JSON.stringify({
+        anthropic_version: 'bedrock-2023-05-31',
+        max_tokens: 1200,
+        system: systemPrompt,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'image',
+                source: { type: 'base64', media_type: cleanMime, data: base64 }
+              },
+              {
+                type: 'text',
+                text: 'Identify all visible foods and return structured JSON nutrition data.'
+              }
+            ]
+          }
+        ]
+      });
+
+      const candidateRegions = Array.from(new Set([awsRegion, 'us-east-1']));
+      for (const reg of candidateRegions) {
+        for (const bModel of bedrockModels) {
+          try {
+            let endpoint;
+            let reqHeaders;
+            if (isBedrockBearerKey) {
+              endpoint = `https://bedrock-runtime.${reg}.amazonaws.com/model/${encodeURIComponent(bModel)}/invoke`;
+              reqHeaders = {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${rawSingleKey}`
+              };
+            } else {
+              const signed = signBedrockRequest({
+                accessKey: awsAccessKey,
+                secretKey: awsSecretKey,
+                sessionToken: awsSessionToken,
+                region: reg,
+                modelId: bModel,
+                payload: bedrockPayload
+              });
+              endpoint = signed.endpoint;
+              reqHeaders = signed.headers;
+            }
+
+            const bResponse = await fetch(endpoint, {
+              method: 'POST',
+              headers: reqHeaders,
+              body: bedrockPayload,
+              signal: AbortSignal.timeout(5000)
+            });
+
+            if (bResponse.ok) {
+              const bData = await bResponse.json();
+              const rawText = (bData.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+              const normalized = parseAndNormalizeVisionJson(rawText);
+              if (normalized.items.length === 0) {
+                return res.status(422).json({
+                  success: false,
+                  scanId,
+                  error: 'No recognizable food items were detected in this photo. Try a clearer photo or add items manually.',
+                  items: []
+                });
+              }
+              return res.status(200).json({
+                success: true,
+                scanId,
+                userId,
+                items: normalized.items,
+                disclaimer: normalized.disclaimer,
+                source: isBedrockBearerKey ? 'stoke_backend_aws_bedrock_apikey' : 'stoke_backend_aws_bedrock_sigv4',
+                model: bModel,
+                region: reg
+              });
+            } else {
+              const errBody = await bResponse.text();
+              providerErrors.push(`Bedrock(${bModel}/${reg}) HTTP ${bResponse.status}: ${errBody.slice(0, 120)}`);
+              if (bResponse.status === 401 || bResponse.status === 403) break;
+            }
+          } catch (bErr) {
+            providerErrors.push(`Bedrock(${bModel}/${reg}): ${bErr.message}`);
+          }
+        }
+      }
+    }
+
+    return res.status(502).json({
       success: false,
       scanId,
-      error: `Vision AI processing notice: ${bedrockLastError || 'No active AI Vision provider succeeded. Check server logs.'}`
+      error: `Vision AI analysis failed: ${providerErrors[0] || 'No configured Vision AI provider returned a valid response.'}`,
+      details: providerErrors.slice(0, 4),
+      items: []
     });
   } catch (globalErr) {
     return res.status(500).json({

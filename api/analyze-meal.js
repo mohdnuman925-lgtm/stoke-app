@@ -390,7 +390,7 @@ Respond with ONLY valid JSON adhering to this exact schema (no markdown code fen
     // 5A. PRIMARY GOOGLE GEMINI PIPELINE (Fast multimodal JSON extraction)
     // -------------------------------------------------------------------------
     if (hasGemini) {
-      const candidateModels = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
+      const candidateModels = ['gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
       const payload = {
         systemInstruction: {
           parts: [{ text: systemPrompt }]

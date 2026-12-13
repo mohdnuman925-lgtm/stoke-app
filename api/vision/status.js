@@ -64,7 +64,7 @@ export default async function handler(req, res) {
     diagnosticResult = { attempts: [] };
 
     if (hasGemini) {
-      for (const gm of ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite']) {
+      for (const gm of ['gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.5-flash-lite']) {
         try {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${gm}:generateContent?key=${encodeURIComponent(geminiKey)}`;
           const resp = await fetch(url, {

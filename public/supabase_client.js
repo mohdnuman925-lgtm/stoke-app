@@ -114,8 +114,8 @@ function getRateLimitKey(identifier = "global") {
   return RATE_LIMIT_PREFIX + (identifier || "global").toLowerCase().trim();
 }
 
-function checkAuthRateLimit(identifier = "global", maxAttempts = MAX_FAILED_ATTEMPTS, windowMs = RATE_LIMIT_WINDOW_MS) {
-  if (typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
+function checkAuthRateLimit(identifier = "global", maxAttempts = MAX_FAILED_ATTEMPTS, windowMs = RATE_LIMIT_WINDOW_MS, enforceOnLocalhost = false) {
+  if (!enforceOnLocalhost && typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
     return { allowed: true, remainingAttempts: maxAttempts, retryAfterSeconds: 0 };
   }
   if (typeof localStorage === "undefined") return { allowed: true, remainingAttempts: maxAttempts, retryAfterSeconds: 0 };
@@ -166,22 +166,284 @@ function resetFailedAttempts(identifier = "global") {
   } catch {}
 }
 
-// Resend verification email rate limiting (Max 3 attempts per 15 min, 60s cooldown)
-function checkResendRateLimit(email) {
-  const cleanEmail = sanitizeInput(email || "global");
-  const cooldownKey = "stoke_resend_cd_" + cleanEmail.toLowerCase();
-  const now = Date.now();
-  if (typeof localStorage !== "undefined") {
-    const lastResend = parseInt(localStorage.getItem(cooldownKey) || "0", 10);
-    if (now - lastResend < 60000) {
-      return {
-        allowed: false,
-        retryAfterSeconds: Math.ceil((60000 - (now - lastResend)) / 1000),
-        reason: "cooldown"
-      };
-    }
+const EMAIL_ACTION_COOLDOWN_SEC = 60;
+const EMAIL_COOLDOWN_PREFIX = "stoke_email_cd_";
+const _emailSignUpInFlight = new Set();
+const _emailResendInFlight = new Set();
+const _emailResetInFlight = new Set();
+
+const RESERVED_TEST_EMAIL_DOMAINS = new Set([
+  "example.com",
+  "example.org",
+  "example.net",
+  "example.edu",
+  "test.com",
+  "test.org",
+  "test.net",
+  "invalid.com",
+  "fake.com",
+  "fakeemail.com",
+  "noemail.com",
+  "nonexistent.com",
+  "localhost.com"
+]);
+
+const RESERVED_PLACEHOLDER_EMAILS = new Set([
+  "athlete@stoke.app",
+  "demo.athlete@stoke.app",
+  "test@stoke.app",
+  "user@stoke.app"
+]);
+
+const RESERVED_TEST_TLDS = new Set([
+  "test",
+  "example",
+  "invalid",
+  "localhost",
+  "local",
+  "internal",
+  "lan"
+]);
+
+const TYPO_TLDS = new Set(["con", "cmo", "ocm", "vom"]);
+
+const EMAIL_DOMAIN_TYPO_MAP = {
+  "gmial.com": "gmail.com",
+  "gmal.com": "gmail.com",
+  "gmai.com": "gmail.com",
+  "gamil.com": "gmail.com",
+  "gmaill.com": "gmail.com",
+  "gmail.con": "gmail.com",
+  "gmail.co": "gmail.com",
+  "gmail.cm": "gmail.com",
+  "gmail.om": "gmail.com",
+  "yaho.com": "yahoo.com",
+  "yahooo.com": "yahoo.com",
+  "yhoo.com": "yahoo.com",
+  "yahoo.con": "yahoo.com",
+  "yaoo.com": "yahoo.com",
+  "hotmal.com": "hotmail.com",
+  "hotmial.com": "hotmail.com",
+  "hotmail.con": "hotmail.com",
+  "hotmil.com": "hotmail.com",
+  "outlok.com": "outlook.com",
+  "outllok.com": "outlook.com",
+  "outlook.con": "outlook.com",
+  "outlookk.com": "outlook.com",
+  "iclod.com": "icloud.com",
+  "icoud.com": "icloud.com",
+  "icloud.con": "icloud.com"
+};
+
+function validateEmailForAuth(rawEmail = "") {
+  const normalized = sanitizeInput(String(rawEmail || "")).trim();
+  if (!normalized) {
+    return { valid: false, email: "", normalizedEmail: "", error: "Please enter your email address." };
   }
-  const generalRate = checkAuthRateLimit("resend_" + cleanEmail, 3, 15 * 60 * 1000);
+  if (normalized.length > 254 || /\s/.test(normalized)) {
+    return { valid: false, email: normalized, normalizedEmail: normalized.toLowerCase(), error: "Please enter a valid email address without spaces." };
+  }
+  const atParts = normalized.split("@");
+  if (atParts.length !== 2) {
+    return { valid: false, email: normalized, normalizedEmail: normalized.toLowerCase(), error: "Please enter a valid email address (e.g. name@domain.com)." };
+  }
+  const [localPart, domainRaw] = atParts;
+  if (!localPart || localPart.length > 64 || localPart.startsWith(".") || localPart.endsWith(".") || localPart.includes("..")) {
+    return { valid: false, email: normalized, normalizedEmail: normalized.toLowerCase(), error: "Please enter a valid email address before @." };
+  }
+  if (!/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(localPart)) {
+    return { valid: false, email: normalized, normalizedEmail: normalized.toLowerCase(), error: "Email address contains unsupported characters." };
+  }
+  const domainPart = domainRaw.toLowerCase();
+  if (!domainPart || domainPart.length > 253 || !domainPart.includes(".") || domainPart.includes("..")) {
+    return { valid: false, email: normalized, normalizedEmail: normalized.toLowerCase(), error: "Please enter a valid email domain (e.g. gmail.com)." };
+  }
+  const labels = domainPart.split(".");
+  if (labels.some(lbl => !lbl || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(lbl))) {
+    return { valid: false, email: normalized, normalizedEmail: normalized.toLowerCase(), error: "Please enter a valid email domain." };
+  }
+  const tld = labels[labels.length - 1];
+  if (!/^(?:[a-z]{2,24}|xn--[a-z0-9]{2,59})$/.test(tld)) {
+    return { valid: false, email: normalized, normalizedEmail: normalized.toLowerCase(), error: "Please enter a valid email domain ending." };
+  }
+  if (TYPO_TLDS.has(tld)) {
+    return { valid: false, email: normalized, normalizedEmail: normalized.toLowerCase(), error: `Invalid email ending (.${tld}). Did you mean .com?` };
+  }
+  const suggestedDomain = EMAIL_DOMAIN_TYPO_MAP[domainPart];
+  if (suggestedDomain) {
+    return {
+      valid: false,
+      email: normalized,
+      normalizedEmail: normalized.toLowerCase(),
+      suggestion: `${localPart}@${suggestedDomain}`,
+      error: `Did you mean ${localPart}@${suggestedDomain}? Please check for typos before continuing.`
+    };
+  }
+  const lowerEmail = `${localPart.toLowerCase()}@${domainPart}`;
+  if (RESERVED_PLACEHOLDER_EMAILS.has(lowerEmail)) {
+    return { valid: false, email: normalized, normalizedEmail: lowerEmail, error: "Please use your real personal email address (placeholder emails cannot receive verification links)." };
+  }
+  if (RESERVED_TEST_TLDS.has(tld) || RESERVED_TEST_EMAIL_DOMAINS.has(domainPart)) {
+    return { valid: false, email: normalized, normalizedEmail: lowerEmail, error: "Please enter a real active email address (test or example domains are not deliverable)." };
+  }
+  return { valid: true, email: normalized, normalizedEmail: lowerEmail, error: null };
+}
+
+function getEmailActionCooldownSeconds(action = "resend", email = "") {
+  const cleanEmail = sanitizeInput(String(email || "")).trim().toLowerCase();
+  if (!cleanEmail || typeof localStorage === "undefined") return 0;
+  const now = Date.now();
+  let remaining = 0;
+  const key = `${EMAIL_COOLDOWN_PREFIX}${action}_${cleanEmail}`;
+  try {
+    const until = parseInt(localStorage.getItem(key) || "0", 10);
+    if (until > now) {
+      remaining = Math.max(remaining, Math.ceil((until - now) / 1000));
+    } else if (until > 0) {
+      localStorage.removeItem(key);
+    }
+    if (action === "resend") {
+      const legacyTs = parseInt(localStorage.getItem("stoke_resend_cd_" + cleanEmail) || "0", 10);
+      if (legacyTs > 0) {
+        const diff = legacyTs + EMAIL_ACTION_COOLDOWN_SEC * 1000 - now;
+        if (diff > 0) {
+          remaining = Math.max(remaining, Math.ceil(diff / 1000));
+        } else {
+          localStorage.removeItem("stoke_resend_cd_" + cleanEmail);
+        }
+      }
+    }
+  } catch {}
+  return remaining;
+}
+
+function setEmailActionCooldown(action = "resend", email = "", seconds = EMAIL_ACTION_COOLDOWN_SEC) {
+  const cleanEmail = sanitizeInput(String(email || "")).trim().toLowerCase();
+  if (!cleanEmail || typeof localStorage === "undefined") return;
+  const safeSec = Math.max(1, parseInt(seconds, 10) || EMAIL_ACTION_COOLDOWN_SEC);
+  try {
+    localStorage.setItem(`${EMAIL_COOLDOWN_PREFIX}${action}_${cleanEmail}`, String(Date.now() + safeSec * 1000));
+    if (action === "resend") {
+      localStorage.setItem("stoke_resend_cd_" + cleanEmail, String(Date.now()));
+    }
+  } catch {}
+}
+
+function mapEmailAuthError(error, action = "email") {
+  const rawMsg = String(error?.message || error?.msg || error || "").trim();
+  const lower = rawMsg.toLowerCase();
+  const code = String(error?.code || error?.error_code || "").toLowerCase();
+  const status = Number(error?.status || 0);
+
+  const secMatch = rawMsg.match(/(?:after|in|wait)\s+(\d+)\s*s(?:ec(?:ond)?s?)?/i);
+  const parsedSeconds = secMatch ? Math.max(5, Math.min(3600, parseInt(secMatch[1], 10))) : EMAIL_ACTION_COOLDOWN_SEC;
+
+  if (
+    status === 429 ||
+    code === "over_email_send_rate_limit" ||
+    code === "over_request_rate_limit" ||
+    lower.includes("rate limit") ||
+    lower.includes("too many requests") ||
+    lower.includes("for security purposes, you can only request")
+  ) {
+    return {
+      throttled: true,
+      retryAfterSeconds: parsedSeconds,
+      captchaRequired: false,
+      code: "rate_limit",
+      message: `Too many email requests. Please wait ${parsedSeconds}s before trying again.`
+    };
+  }
+  if (lower.includes("captcha") || code === "captcha_failed") {
+    return {
+      throttled: false,
+      retryAfterSeconds: 0,
+      captchaRequired: true,
+      code: "captcha_required",
+      message: "Security verification required. Please complete the CAPTCHA challenge and try again."
+    };
+  }
+  if (
+    code === "user_already_exists" ||
+    lower.includes("already registered") ||
+    lower.includes("already exists")
+  ) {
+    return {
+      throttled: false,
+      retryAfterSeconds: 0,
+      captchaRequired: false,
+      code: "already_registered",
+      message: "An account with this email already exists. Please log in or reset your password."
+    };
+  }
+  if (
+    code === "email_address_invalid" ||
+    lower.includes("unable to validate email address") ||
+    lower.includes("invalid email")
+  ) {
+    return {
+      throttled: false,
+      retryAfterSeconds: 0,
+      captchaRequired: false,
+      code: "invalid_email",
+      message: "Please enter a valid, active email address."
+    };
+  }
+  if (
+    code === "email_address_not_authorized" ||
+    lower.includes("not authorized") ||
+    lower.includes("bounce") ||
+    lower.includes("smtp") ||
+    lower.includes("error sending") ||
+    lower.includes("mail") && lower.includes("disabled")
+  ) {
+    return {
+      throttled: false,
+      retryAfterSeconds: 0,
+      captchaRequired: false,
+      code: "delivery_failed",
+      message: "Email delivery is currently restricted or could not reach this address. Please try Google or Phone OTP sign-in, or contact support."
+    };
+  }
+  if (
+    lower.includes("failed to fetch") ||
+    lower.includes("networkerror") ||
+    lower.includes("network") ||
+    lower.includes("timeout")
+  ) {
+    return {
+      throttled: false,
+      retryAfterSeconds: 0,
+      captchaRequired: false,
+      code: "network_error",
+      message: "Network error reaching the authentication service. Please check your connection and try again."
+    };
+  }
+  const fallback =
+    action === "signup" ? "Unable to complete sign up right now. Please try again." :
+    action === "reset" ? "Unable to send password reset email right now. Please try again." :
+    "Unable to send verification email right now. Please try again.";
+  return {
+    throttled: false,
+    retryAfterSeconds: 0,
+    captchaRequired: false,
+    code: code || "auth_error",
+    message: rawMsg || fallback
+  };
+}
+
+// Resend verification email rate limiting (Max 3 attempts per 15 min, 60s cooldown on all hosts)
+function checkResendRateLimit(email) {
+  const cleanEmail = sanitizeInput(email || "global").toLowerCase().trim();
+  const remainingCd = getEmailActionCooldownSeconds("resend", cleanEmail);
+  if (remainingCd > 0) {
+    return {
+      allowed: false,
+      retryAfterSeconds: remainingCd,
+      reason: "cooldown"
+    };
+  }
+  const generalRate = checkAuthRateLimit("resend_" + cleanEmail, 3, 15 * 60 * 1000, true);
   if (!generalRate.allowed) {
     return {
       allowed: false,
@@ -192,20 +454,30 @@ function checkResendRateLimit(email) {
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
-// Resend verification email (Requirement 3)
-async function dbResendVerificationEmail(email) {
-  const cleanEmail = sanitizeInput(email);
-  if (!cleanEmail || !cleanEmail.includes("@")) {
-    return { success: false, error: new Error("Valid email address required.") };
+// Resend verification email (Single-flight locked, validated, 60s cooldown)
+async function dbResendVerificationEmail(email, options = {}) {
+  const validation = validateEmailForAuth(email);
+  if (!validation.valid) {
+    return { success: false, error: new Error(validation.error) };
+  }
+  const cleanEmail = validation.email;
+  const emailKey = validation.normalizedEmail;
+
+  if (_emailResendInFlight.has(emailKey)) {
+    return {
+      success: false,
+      inFlight: true,
+      error: new Error("A verification email request is already in progress.")
+    };
   }
 
-  // Rate limiting check
-  const rate = checkResendRateLimit(cleanEmail);
+  const rate = checkResendRateLimit(emailKey);
   if (!rate.allowed) {
     return {
       success: false,
       throttled: true,
       retryAfterSeconds: rate.retryAfterSeconds,
+      cooldownSeconds: rate.retryAfterSeconds,
       error: new Error(`Please wait ${rate.retryAfterSeconds}s before requesting another verification email.`)
     };
   }
@@ -213,23 +485,42 @@ async function dbResendVerificationEmail(email) {
   const sb = getSupabaseClient();
   if (!sb) return { success: false, error: new Error("Supabase client not initialized") };
 
+  _emailResendInFlight.add(emailKey);
   try {
+    const resendOptions = {};
+    if (typeof window !== "undefined" && window.location?.origin) {
+      resendOptions.emailRedirectTo = window.location.origin + window.location.pathname;
+    }
+    if (options?.captchaToken) {
+      resendOptions.captchaToken = options.captchaToken;
+    }
     const { error } = await sb.auth.resend({
       type: "signup",
       email: cleanEmail,
+      options: resendOptions
     });
     if (error) {
-      recordFailedAttempt("resend_" + cleanEmail, 15 * 60 * 1000);
-      return { success: false, error };
+      const mapped = mapEmailAuthError(error, "resend");
+      recordFailedAttempt("resend_" + emailKey, 15 * 60 * 1000);
+      if (mapped.throttled) {
+        setEmailActionCooldown("resend", emailKey, mapped.retryAfterSeconds);
+      }
+      return {
+        success: false,
+        throttled: mapped.throttled,
+        retryAfterSeconds: mapped.retryAfterSeconds,
+        captchaRequired: mapped.captchaRequired,
+        error: new Error(mapped.message)
+      };
     }
-    // Record cooldown
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem("stoke_resend_cd_" + cleanEmail.toLowerCase(), String(Date.now()));
-    }
-    recordFailedAttempt("resend_" + cleanEmail, 15 * 60 * 1000);
-    return { success: true, error: null };
+    setEmailActionCooldown("resend", emailKey, EMAIL_ACTION_COOLDOWN_SEC);
+    recordFailedAttempt("resend_" + emailKey, 15 * 60 * 1000);
+    return { success: true, error: null, cooldownSeconds: EMAIL_ACTION_COOLDOWN_SEC };
   } catch (err) {
-    return { success: false, error: err };
+    const mapped = mapEmailAuthError(err, "resend");
+    return { success: false, error: new Error(mapped.message) };
+  } finally {
+    _emailResendInFlight.delete(emailKey);
   }
 }
 
@@ -616,11 +907,38 @@ async function dbGetUser() {
   return null;
 }
 
-async function dbSignUp(email, password, userProfile = {}) {
-  const cleanEmail = sanitizeInput(email);
+async function dbSignUp(email, password, userProfile = {}, options = {}) {
+  const validation = validateEmailForAuth(email);
+  if (!validation.valid) {
+    return {
+      data: null,
+      error: new Error(validation.error)
+    };
+  }
+  const cleanEmail = validation.email;
+  const emailKey = validation.normalizedEmail;
 
-  // Requirement 4: Rate limit protection
-  const rateCheck = checkAuthRateLimit(cleanEmail);
+  if (_emailSignUpInFlight.has(emailKey)) {
+    return {
+      data: null,
+      inFlight: true,
+      error: new Error("Registration is already in progress for this email. Please wait.")
+    };
+  }
+
+  const cdSec = getEmailActionCooldownSeconds("signup", emailKey);
+  if (cdSec > 0) {
+    return {
+      data: null,
+      error: new Error(`Please wait ${cdSec} seconds before attempting another sign-up for this email.`),
+      throttled: true,
+      retryAfterSeconds: cdSec,
+      cooldownSeconds: cdSec
+    };
+  }
+
+  // Rate limit protection enforced on all hosts including localhost (max 3 signups / 15 min per email)
+  const rateCheck = checkAuthRateLimit("signup_" + emailKey, 3, 15 * 60 * 1000, true);
   if (!rateCheck.allowed) {
     return {
       data: null,
@@ -630,7 +948,6 @@ async function dbSignUp(email, password, userProfile = {}) {
     };
   }
 
-  // Allow passwords of 4+ characters for testing and development
   if (!password || password.length < 4) {
     return {
       data: null,
@@ -639,51 +956,82 @@ async function dbSignUp(email, password, userProfile = {}) {
   }
 
   const sb = getSupabaseClient();
-  if (sb) {
-    try {
-      const { data, error } = await sb.auth.signUp({
-        email: cleanEmail,
-        password,
-        options: {
-          data: {
-            name: sanitizeInput(userProfile.name || "Athlete"),
-            age: parseInt(userProfile.age, 10) || 25,
-            height: parseFloat(userProfile.heightCm || userProfile.height) || 175,
-            weight: parseFloat(userProfile.weightKg || userProfile.weight) || 70,
-            fitness_goal: sanitizeInput(userProfile.goalType || userProfile.fitness_goal || "maintain")
-          }
-        }
-      });
-      if (error) {
-        recordFailedAttempt(cleanEmail);
-        return { data: null, error };
-      }
-
-      // Check if email confirmation is required
-      const requiresEmailVerification = !data?.session && !!data?.user;
-
-      if (data?.user) {
-        resetFailedAttempts(cleanEmail);
-        const activeSession = data.session || {
-          access_token: "session_" + data.user.id,
-          user: data.user,
-          expires_at: Math.floor(Date.now() / 1000) + 86400 * 7
-        };
-        writeDbTable(DB_KEYS.SESSION, activeSession);
-        if (typeof localStorage !== "undefined") {
-          localStorage.setItem("stoke_authed", "true");
-          localStorage.setItem("stoke_userPhone", cleanEmail);
-          localStorage.setItem("stoke_current_user_id", data.user.id);
-        }
-        notifyAuthChange("SIGNED_IN", activeSession);
-      }
-      return { data, error: null, requiresEmailVerification };
-    } catch (err) {
-      recordFailedAttempt(cleanEmail);
-      return { data: null, error: err };
-    }
+  if (!sb) {
+    return { data: null, error: new Error("Supabase client not initialized") };
   }
-  return { data: null, error: new Error("Supabase client not initialized") };
+
+  _emailSignUpInFlight.add(emailKey);
+  try {
+    const signUpOptions = {
+      data: {
+        name: sanitizeInput(userProfile.name || "Athlete"),
+        age: parseInt(userProfile.age, 10) || 25,
+        height: parseFloat(userProfile.heightCm || userProfile.height) || 175,
+        weight: parseFloat(userProfile.weightKg || userProfile.weight) || 70,
+        fitness_goal: sanitizeInput(userProfile.goalType || userProfile.fitness_goal || "maintain")
+      }
+    };
+    if (typeof window !== "undefined" && window.location?.origin) {
+      signUpOptions.emailRedirectTo = window.location.origin + window.location.pathname;
+    }
+    if (options?.captchaToken) {
+      signUpOptions.captchaToken = options.captchaToken;
+    }
+
+    const { data, error } = await sb.auth.signUp({
+      email: cleanEmail,
+      password,
+      options: signUpOptions
+    });
+
+    if (error) {
+      const mapped = mapEmailAuthError(error, "signup");
+      recordFailedAttempt("signup_" + emailKey, 15 * 60 * 1000);
+      if (mapped.throttled) {
+        setEmailActionCooldown("signup", emailKey, mapped.retryAfterSeconds);
+      }
+      return {
+        data: null,
+        error: new Error(mapped.message),
+        throttled: mapped.throttled,
+        retryAfterSeconds: mapped.retryAfterSeconds,
+        captchaRequired: mapped.captchaRequired
+      };
+    }
+
+    const requiresEmailVerification = !data?.session && !!data?.user;
+    if (data?.user) {
+      recordFailedAttempt("signup_" + emailKey, 15 * 60 * 1000);
+      setEmailActionCooldown("signup", emailKey, EMAIL_ACTION_COOLDOWN_SEC);
+      if (requiresEmailVerification) {
+        setEmailActionCooldown("resend", emailKey, EMAIL_ACTION_COOLDOWN_SEC);
+      }
+    }
+
+    if (data?.session && data?.user) {
+      resetFailedAttempts("signup_" + emailKey);
+      writeDbTable(DB_KEYS.SESSION, data.session);
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem("stoke_authed", "true");
+        localStorage.setItem("stoke_userPhone", cleanEmail);
+        localStorage.setItem("stoke_current_user_id", data.user.id);
+      }
+      notifyAuthChange("SIGNED_IN", data.session);
+    }
+
+    return {
+      data,
+      error: null,
+      requiresEmailVerification,
+      cooldownSeconds: requiresEmailVerification ? EMAIL_ACTION_COOLDOWN_SEC : 0
+    };
+  } catch (err) {
+    const mapped = mapEmailAuthError(err, "signup");
+    recordFailedAttempt("signup_" + emailKey, 15 * 60 * 1000);
+    return { data: null, error: new Error(mapped.message) };
+  } finally {
+    _emailSignUpInFlight.delete(emailKey);
+  }
 }
 
 async function dbSignIn(email, password) {
@@ -1171,15 +1519,36 @@ async function dbDeleteAccount() {
   return { success: errors.length === 0, errors };
 }
 
-async function dbResetPassword(email) {
-  const cleanEmail = sanitizeInput(email);
-  if (!cleanEmail || !cleanEmail.includes("@")) {
-    return { success: false, error: new Error("Valid email address required.") };
+async function dbResetPassword(email, options = {}) {
+  const validation = validateEmailForAuth(email);
+  if (!validation.valid) {
+    return { success: false, error: new Error(validation.error) };
+  }
+  const cleanEmail = validation.email;
+  const emailKey = validation.normalizedEmail;
+
+  if (_emailResetInFlight.has(emailKey)) {
+    return {
+      success: false,
+      inFlight: true,
+      error: new Error("A password reset request is already in progress.")
+    };
   }
 
-  // Rate limiting (Max 3 attempts per 15 minutes per email)
-  const rateKey = "reset_" + cleanEmail.toLowerCase();
-  const rate = checkAuthRateLimit(rateKey, 3, 15 * 60 * 1000);
+  const cdSec = getEmailActionCooldownSeconds("reset", emailKey);
+  if (cdSec > 0) {
+    return {
+      success: false,
+      throttled: true,
+      retryAfterSeconds: cdSec,
+      cooldownSeconds: cdSec,
+      error: new Error(`Please wait ${cdSec}s before requesting another password reset email.`)
+    };
+  }
+
+  // Rate limiting (Max 3 attempts per 15 minutes per email, enforced on all hosts including localhost)
+  const rateKey = "reset_" + emailKey;
+  const rate = checkAuthRateLimit(rateKey, 3, 15 * 60 * 1000, true);
   if (!rate.allowed) {
     return {
       success: false,
@@ -1189,24 +1558,44 @@ async function dbResetPassword(email) {
     };
   }
 
-  recordFailedAttempt(rateKey, 15 * 60 * 1000);
-
   const sb = getSupabaseClient();
-  if (sb) {
-    try {
-      const { error } = await sb.auth.resetPasswordForEmail(cleanEmail);
-      if (error) {
-        // Return generic success to prevent account enumeration
-        console.warn("Notice during password reset:", error.message);
-        return { success: true, error: null };
-      }
-      return { success: true, error: null };
-    } catch (err) {
-      console.warn("Notice during password reset exception:", err);
-      return { success: true, error: null };
-    }
+  if (!sb) {
+    return { success: false, error: new Error("Authentication client is not initialized.") };
   }
-  return { success: true, error: null, offline: true };
+
+  _emailResetInFlight.add(emailKey);
+  try {
+    const resetOptions = {};
+    if (typeof window !== "undefined" && window.location?.origin) {
+      resetOptions.redirectTo = window.location.origin + window.location.pathname;
+    }
+    if (options?.captchaToken) {
+      resetOptions.captchaToken = options.captchaToken;
+    }
+    const { error } = await sb.auth.resetPasswordForEmail(cleanEmail, resetOptions);
+    if (error) {
+      const mapped = mapEmailAuthError(error, "reset");
+      recordFailedAttempt(rateKey, 15 * 60 * 1000);
+      if (mapped.throttled) {
+        setEmailActionCooldown("reset", emailKey, mapped.retryAfterSeconds);
+      }
+      return {
+        success: false,
+        throttled: mapped.throttled,
+        retryAfterSeconds: mapped.retryAfterSeconds,
+        captchaRequired: mapped.captchaRequired,
+        error: new Error(mapped.message)
+      };
+    }
+    recordFailedAttempt(rateKey, 15 * 60 * 1000);
+    setEmailActionCooldown("reset", emailKey, EMAIL_ACTION_COOLDOWN_SEC);
+    return { success: true, error: null, cooldownSeconds: EMAIL_ACTION_COOLDOWN_SEC };
+  } catch (err) {
+    const mapped = mapEmailAuthError(err, "reset");
+    return { success: false, error: new Error(mapped.message) };
+  } finally {
+    _emailResetInFlight.delete(emailKey);
+  }
 }
 
 // ============================================================================
@@ -2713,6 +3102,10 @@ if (typeof window !== "undefined") {
   window.ensureAuthenticatedSession = ensureAuthenticatedSession;
   window.dbGetSession = dbGetSession;
   window.dbGetUser = dbGetUser;
+  window.validateEmailForAuth = validateEmailForAuth;
+  window.getEmailActionCooldownSeconds = getEmailActionCooldownSeconds;
+  window.dbResendVerificationEmail = dbResendVerificationEmail;
+  window.dbCheckEmailVerified = dbCheckEmailVerified;
   window.dbSignUp = dbSignUp;
   window.dbSignIn = dbSignIn;
   window.normalizePhoneNumber = normalizePhoneNumber;

@@ -122,21 +122,13 @@
     { id: "wink", label: "Playful Wink", badge: "😉" }
   ];
 
-  const BODY_ADJUST_STEPS = [
-    { id: -2, label: "Slimmer (-2)" },
-    { id: -1, label: "Leaner (-1)" },
-    { id: 0, label: "Auto Sync (0)" },
-    { id: 1, label: "Broader (+1)" },
-    { id: 2, label: "Fuller (+2)" }
-  ];
-
-  const OUTFIT_PALETTES = {
-    emerald: { top1: "#22C55E", top2: "#166534", trim: "#A7F3D0", short1: "#0F3F26", short2: "#052012", shoe: "#ECFDF5", accent: "#2ED4BF" },
-    aqua: { top1: "#2DD4BF", top2: "#0F766E", trim: "#CCFBF1", short1: "#134E4A", short2: "#082F2C", shoe: "#F0FDFA", accent: "#6EE7B7" },
-    mint: { top1: "#34D399", top2: "#065F46", trim: "#D1FAE5", short1: "#064E3B", short2: "#022C22", shoe: "#FFFFFF", accent: "#2ED4BF" },
-    aurora: { top1: "#38BDF8", top2: "#0F766E", trim: "#E0F2FE", short1: "#1E293B", short2: "#0F172A", shoe: "#F8FAFC", accent: "#34D399" },
-    obsidian: { top1: "#334155", top2: "#0F172A", trim: "#2ED4BF", short1: "#1E293B", short2: "#020617", shoe: "#E2E8F0", accent: "#2ED4BF" },
-    solar: { top1: "#10B981", top2: "#047857", trim: "#FDE68A", short1: "#1F2937", short2: "#111827", shoe: "#FFFBEB", accent: "#F59E0B" }
+  const SHIRT_PALETTES = {
+    emerald: { top1: "#22C55E", top2: "#166534", trim: "#A7F3D0" },
+    aqua: { top1: "#2DD4BF", top2: "#0F766E", trim: "#CCFBF1" },
+    mint: { top1: "#34D399", top2: "#065F46", trim: "#D1FAE5" },
+    aurora: { top1: "#38BDF8", top2: "#0F766E", trim: "#E0F2FE" },
+    obsidian: { top1: "#334155", top2: "#0F172A", trim: "#2ED4BF" },
+    solar: { top1: "#10B981", top2: "#047857", trim: "#FDE68A" }
   };
 
   function findOption(list, id, fallbackIdx) {
@@ -152,72 +144,37 @@
     return "male";
   }
 
-  function computeBodyProportions(profile, cfg) {
+  // Gradual, height-aware body proportions for the existing avatar's neck & shoulders (NEVER alters the face)
+  function computeBodyProportions(profile, gender) {
     const p = profile && typeof profile === "object" ? profile : {};
-    const c = cfg && typeof cfg === "object" ? cfg : {};
-    const gender = resolveGenderFromProfile(c.gender, p.sex || p.gender);
+    const rawW = Number(p.weightKg ?? p.weight);
+    const weightKg = Number.isFinite(rawW) && rawW > 0 ? clamp(rawW, 35, 220) : 73;
 
-    const rawWeight = Number(p.weightKg ?? p.weight);
-    const weightKg = Number.isFinite(rawWeight) && rawWeight > 0 ? clamp(rawWeight, 35, 220) : 73;
-
-    const rawHeight = Number(p.heightCm ?? p.height);
-    const heightCm = Number.isFinite(rawHeight) && rawHeight > 0 ? clamp(rawHeight, 130, 220) : 175;
+    const rawH = Number(p.heightCm ?? p.height);
+    const heightCm = Number.isFinite(rawH) && rawH > 0 ? clamp(rawH, 130, 220) : 175;
 
     const heightM = heightCm / 100;
     const bmi = weightKg / (heightM * heightM);
 
-    // Height+Weight driven continuous ratio [0..1] (BMI ~16.5 -> 0.0, ~23.8 / 73kg@175cm -> ~0.365, ~36.5+ -> 1.0)
-    const rawMassRatio = clamp((bmi - 16.5) / 20.0, 0, 1);
-
-    const rawAdjust = Number(c.bodyAdjust);
-    const bodyAdjust = Number.isFinite(rawAdjust) ? clamp(Math.round(rawAdjust), -2, 2) : 0;
-
-    // Combine biometric index with optional manual user adjustment
-    const sizeFactor = clamp(rawMassRatio + bodyAdjust * 0.14, 0, 1);
-
-    // Height scale gently modulates leg/torso height within safe frame bounds
-    const heightScale = clamp(0.94 + ((heightCm - 150) / 50) * 0.10, 0.92, 1.06);
-
+    // Gradual ratio [0..1]: ~55kg@176cm (BMI 17.8 -> 0.06), ~73kg@176cm (BMI 23.6 -> 0.35), ~104kg@176cm (BMI 33.6 -> 0.85)
+    const sizeFactor = clamp((bmi - 16.5) / 20.0, 0, 1);
     const isFemale = gender === "female";
-    const shoulderHalfW = isFemale ? (18.5 + sizeFactor * 11.5) : (22.0 + sizeFactor * 14.5);
-    const chestHalfW = isFemale ? (17.5 + sizeFactor * 13.0) : (20.2 + sizeFactor * 15.0);
-    const waistHalfW = isFemale ? (11.5 + sizeFactor * 17.5) : (13.6 + sizeFactor * 19.6);
-    const hipHalfW = isFemale ? (17.6 + sizeFactor * 16.8) : (15.2 + sizeFactor * 16.4);
-    const neckHalfW = (isFemale ? 5.3 : 6.2) + sizeFactor * 3.6;
-    const armStrokeW = (isFemale ? 6.6 : 7.4) + sizeFactor * 5.6;
-    const thighHalfW = (isFemale ? 7.2 : 7.4) + sizeFactor * 6.0;
-    const calfHalfW = (isFemale ? 4.9 : 5.5) + sizeFactor * 3.8;
-    const legSpread = (isFemale ? 8.8 : 9.4) + sizeFactor * 5.6;
-    const cheekScaleX = 1.0 + Math.max(0, sizeFactor - 0.35) * 0.06;
 
-    // Neutral, non-judgmental visual guide tag
-    let buildLabel = "Balanced Build";
-    if (sizeFactor < 0.22) buildLabel = "Lean Build";
-    else if (sizeFactor < 0.35) buildLabel = "Trim Build";
-    else if (sizeFactor < 0.52) buildLabel = "Balanced Build";
-    else if (sizeFactor < 0.72) buildLabel = "Broad Build";
-    else buildLabel = "Full Build";
+    const neckHalfW = (isFemale ? 5.6 : 6.8) + sizeFactor * 5.2;
+    const shoulderHalfW = (isFemale ? 18.0 : 21.0) + sizeFactor * (isFemale ? 20.0 : 22.5);
+    const torsoHalfW = shoulderHalfW + 1.5 + sizeFactor * 4.5;
+    const shoulderSlopeY = 89.5 + (isFemale ? 2.5 : 0.8) - sizeFactor * 1.4;
 
     return {
       gender,
       weightKg: Number(weightKg.toFixed(1)),
       heightCm: Math.round(heightCm),
       bmi: Number(bmi.toFixed(1)),
-      rawMassRatio,
-      bodyAdjust,
       sizeFactor,
-      heightScale,
-      shoulderHalfW,
-      chestHalfW,
-      waistHalfW,
-      hipHalfW,
       neckHalfW,
-      armStrokeW,
-      thighHalfW,
-      calfHalfW,
-      legSpread,
-      cheekScaleX,
-      buildLabel
+      shoulderHalfW,
+      torsoHalfW,
+      shoulderSlopeY
     };
   }
 
@@ -235,8 +192,6 @@
       ? (facialHairValid ? src.facialHair : "stubble")
       : "none";
 
-    const rawBodyAdj = Number(src.bodyAdjust);
-
     return {
       gender: inferredGender,
       faceShape: FACE_SHAPES.some((s) => s.id === src.faceShape) ? src.faceShape : (inferredGender === "male" ? "sculpted" : "heart"),
@@ -249,8 +204,7 @@
       noseStyle: NOSE_STYLES.some((n) => n.id === src.noseStyle) ? src.noseStyle : (inferredGender === "male" ? "classic" : "button"),
       lipStyle: LIP_STYLES.some((l) => l.id === src.lipStyle) ? src.lipStyle : (inferredGender === "female" ? "full" : "natural"),
       facialHair: facialHair,
-      expression: EXPRESSIONS.some((x) => x.id === src.expression) ? src.expression : "smile",
-      bodyAdjust: Number.isFinite(rawBodyAdj) ? clamp(Math.round(rawBodyAdj), -2, 2) : 0
+      expression: EXPRESSIONS.some((x) => x.id === src.expression) ? src.expression : "smile"
     };
   }
 
@@ -277,10 +231,9 @@
     };
   }
 
-  function renderBackHair(hairstyleId, uid, hair, fullBody) {
+  function renderBackHair(hairstyleId, uid, hair) {
     const fill = `url(#hairGrad_${uid})`;
     const dark = hair.dark;
-    const waveBottom = fullBody ? 132 : 116;
     switch (hairstyleId) {
       case "high_pony":
         return h("g", null,
@@ -290,8 +243,8 @@
         );
       case "long_waves":
         return h("g", null,
-          h("path", { d: `M22,42 C17,68 15,${waveBottom - 16} 24,${waveBottom} L96,${waveBottom} C105,${waveBottom - 16} 103,68 98,42 C95,18 79,10 60,10 C41,10 25,18 22,42 Z`, fill: dark }),
-          h("path", { d: `M25,44 C20,68 19,${waveBottom - 18} 28,${waveBottom - 2} L92,${waveBottom - 2} C101,${waveBottom - 18} 100,68 95,44 C91,20 77,13 60,13 C43,13 29,20 25,44 Z`, fill: fill })
+          h("path", { d: "M22,42 C18,64 16,96 24,116 L96,116 C104,96 102,64 98,42 C95,18 79,10 60,10 C41,10 25,18 22,42 Z", fill: dark }),
+          h("path", { d: "M25,44 C20,66 20,94 28,114 L92,114 C100,94 100,66 95,44 C91,20 77,13 60,13 C43,13 29,20 25,44 Z", fill: fill })
         );
       case "sleek_bob":
         return h("path", {
@@ -676,83 +629,11 @@
     }
   }
 
-  function buildCommonDefs(uid, skin, hair, eyeColor, outfitPal) {
-    return h("defs", null,
-      h("radialGradient", { id: `skinGrad_${uid}`, cx: "38%", cy: "32%", r: "68%" },
-        h("stop", { offset: "0%", stopColor: skin.light }),
-        h("stop", { offset: "58%", stopColor: skin.base }),
-        h("stop", { offset: "100%", stopColor: skin.shadow })
-      ),
-      h("linearGradient", { id: `neckGrad_${uid}`, x1: "0%", y1: "0%", x2: "0%", y2: "100%" },
-        h("stop", { offset: "0%", stopColor: skin.shadow }),
-        h("stop", { offset: "45%", stopColor: skin.base }),
-        h("stop", { offset: "100%", stopColor: skin.shadow })
-      ),
-      h("linearGradient", { id: `limbGrad_${uid}`, x1: "25%", y1: "0%", x2: "85%", y2: "100%" },
-        h("stop", { offset: "0%", stopColor: skin.light }),
-        h("stop", { offset: "52%", stopColor: skin.base }),
-        h("stop", { offset: "100%", stopColor: skin.shadow })
-      ),
-      h("linearGradient", { id: `hairGrad_${uid}`, x1: "25%", y1: "0%", x2: "85%", y2: "100%" },
-        h("stop", { offset: "0%", stopColor: hair.light }),
-        h("stop", { offset: "48%", stopColor: hair.base }),
-        h("stop", { offset: "100%", stopColor: hair.dark })
-      ),
-      h("radialGradient", { id: `iris_${uid}_left`, cx: "45%", cy: "40%", r: "60%" },
-        h("stop", { offset: "0%", stopColor: eyeColor.inner }),
-        h("stop", { offset: "100%", stopColor: eyeColor.outer })
-      ),
-      h("radialGradient", { id: `iris_${uid}_right`, cx: "45%", cy: "40%", r: "60%" },
-        h("stop", { offset: "0%", stopColor: eyeColor.inner }),
-        h("stop", { offset: "100%", stopColor: eyeColor.outer })
-      ),
-      h("radialGradient", { id: `cheek_${uid}`, cx: "50%", cy: "50%", r: "50%" },
-        h("stop", { offset: "0%", stopColor: skin.blush, stopOpacity: 0.36 }),
-        h("stop", { offset: "100%", stopColor: skin.blush, stopOpacity: 0 })
-      ),
-      outfitPal && h("linearGradient", { id: `topGrad_${uid}`, x1: "20%", y1: "0%", x2: "85%", y2: "100%" },
-        h("stop", { offset: "0%", stopColor: outfitPal.top1 }),
-        h("stop", { offset: "100%", stopColor: outfitPal.top2 })
-      ),
-      outfitPal && h("linearGradient", { id: `shortGrad_${uid}`, x1: "15%", y1: "0%", x2: "85%", y2: "100%" },
-        h("stop", { offset: "0%", stopColor: outfitPal.short1 }),
-        h("stop", { offset: "100%", stopColor: outfitPal.short2 })
-      ),
-      h("clipPath", { id: `portraitClip_${uid}` },
-        h("circle", { cx: 60, cy: 60, r: 58 })
-      )
-    );
-  }
-
-  function renderHeadForeground(cfg, expr, uid, faceShape, skin, hair, eyeShape, eyeColor) {
-    return h("g", null,
-      h("g", null,
-        h("ellipse", { cx: 28.5, cy: 58, rx: 4.5, ry: 7.4, fill: skin.base }),
-        h("path", { d: "M27.4,54 C26,56.5 26.2,60 28.2,61.6", stroke: skin.shadow, strokeWidth: 1.35, strokeLinecap: "round", fill: "none" }),
-        h("ellipse", { cx: 91.5, cy: 58, rx: 4.5, ry: 7.4, fill: skin.base }),
-        h("path", { d: "M92.6,54 C94,56.5 93.8,60 91.8,61.6", stroke: skin.shadow, strokeWidth: 1.35, strokeLinecap: "round", fill: "none" })
-      ),
-      h("path", { d: faceShape.path, fill: `url(#skinGrad_${uid})` }),
-      h("ellipse", { cx: 52, cy: 36, rx: 14, ry: 6, fill: skin.light, opacity: 0.32 }),
-      h("ellipse", { cx: 38.5, cy: 65, rx: 8.5, ry: 5.5, fill: `url(#cheek_${uid})` }),
-      h("ellipse", { cx: 81.5, cy: 65, rx: 8.5, ry: 5.5, fill: `url(#cheek_${uid})` }),
-      h("path", { d: "M31,42 C34,30 46,26 60,26 C74,26 86,30 89,42 C82,34 72,32 60,32 C48,32 38,34 31,42 Z", fill: skin.shadow, opacity: 0.16 }),
-      cfg.gender === "male" && renderFacialHair(cfg.facialHair, hair),
-      renderEye("left", eyeShape, eyeColor, expr, uid, cfg.gender, skin.shadow),
-      renderEye("right", eyeShape, eyeColor, expr, uid, cfg.gender, skin.shadow),
-      renderEyebrow("left", cfg.eyebrowStyle, expr, cfg.gender, hair.dark),
-      renderEyebrow("right", cfg.eyebrowStyle, expr, cfg.gender, hair.dark),
-      renderNose(cfg.noseStyle, skin),
-      renderLipsAndExpression(cfg.lipStyle, expr, cfg.gender, skin),
-      renderFrontHair(cfg.hairstyle, uid, hair)
-    );
-  }
-
-  // Face-only circular portrait (for small 28-40px header, Squad & Wrapped chips)
   function FaceAvatarSvg(props) {
     if (!h) return null;
     const size = props.size || 72;
-    const cfg = normalizeFaceConfig(props.config, props.genderHint);
+    const genderHint = props.genderHint || (props.profile && (props.profile.sex || props.profile.gender));
+    const cfg = normalizeFaceConfig(props.config, genderHint);
     const expr = props.expressionOverride && EXPRESSIONS.some((e) => e.id === props.expressionOverride)
       ? props.expressionOverride
       : cfg.expression;
@@ -764,318 +645,133 @@
     const eyeShape = findOption(EYE_SHAPES, cfg.eyeShape, 0);
     const eyeColor = findOption(EYE_COLORS, cfg.eyeColor, 0);
 
+    const paletteKey = (props.config && SHIRT_PALETTES[props.config.bg]) ? props.config.bg : "emerald";
+    const shirt = SHIRT_PALETTES[paletteKey];
+
+    // Gradual, natural body proportions computed from saved height + weight (face stays 100% invariant)
+    const body = computeBodyProportions(props.profile, cfg.gender);
+    const cx = 60;
+    const shoulderY = body.shoulderSlopeY;
+    const shirtPath = `
+      M${cx - body.neckHalfW - 2.2},${shoulderY - 1.5}
+      Q${cx},${shoulderY + 12} ${cx + body.neckHalfW + 2.2},${shoulderY - 1.5}
+      C${cx + body.shoulderHalfW * 0.72},${shoulderY - 0.5} ${cx + body.shoulderHalfW},${shoulderY + 5} ${cx + body.torsoHalfW},122
+      L${cx - body.torsoHalfW},122
+      C${cx - body.shoulderHalfW},${shoulderY + 5} ${cx - body.shoulderHalfW * 0.72},${shoulderY - 0.5} ${cx - body.neckHalfW - 2.2},${shoulderY - 1.5}
+      Z
+    `;
+
+    // Head stays in a fixed invariant scale/offset so facial identity & geometry never deform with weight
+    const headTransform = "translate(12, 2) scale(0.80)";
+
     return h("svg", {
       width: size,
       height: size,
       viewBox: "0 0 120 120",
-      "aria-label": props.ariaLabel || "Stoke 3D Face Avatar",
-      style: { display: "block", width: "100%", height: "100%", overflow: "visible" }
-    },
-      buildCommonDefs(uid, skin, hair, eyeColor, null),
-      h("g", { clipPath: `url(#portraitClip_${uid})` },
-        renderBackHair(cfg.hairstyle, uid, hair, false),
-        h("path", {
-          d: cfg.gender === "male"
-            ? "M46.5,84 L73.5,84 L76.5,120 L43.5,120 Z"
-            : "M48.5,84 L71.5,84 L73.5,120 L46.5,120 Z",
-          fill: `url(#neckGrad_${uid})`
-        }),
-        h("path", {
-          d: "M47,85 Q60,98 73,85 L73,94 Q60,104 47,94 Z",
-          fill: skin.shadow,
-          opacity: 0.45
-        }),
-        renderHeadForeground(cfg, expr, uid, faceShape, skin, hair, eyeShape, eyeColor)
-      )
-    );
-  }
-
-  // Full Dynamic Body + Customized Face Avatar (used on Home Page & Customize Your Vibe)
-  function BodyAvatarSvg(props) {
-    if (!h) return null;
-    const width = props.width || 138;
-    const height = props.height || 226;
-    const profile = props.profile || {};
-    const cfg = normalizeFaceConfig(props.config, profile.sex || profile.gender);
-    const expr = props.expressionOverride && EXPRESSIONS.some((e) => e.id === props.expressionOverride)
-      ? props.expressionOverride
-      : cfg.expression;
-
-    const uid = useStableId("sb");
-    const faceShape = findOption(FACE_SHAPES, cfg.faceShape, 0);
-    const skin = findOption(SKIN_TONES, cfg.skinTone, 2);
-    const hair = findOption(HAIR_COLORS, cfg.hairColor, 1);
-    const eyeShape = findOption(EYE_SHAPES, cfg.eyeShape, 0);
-    const eyeColor = findOption(EYE_COLORS, cfg.eyeColor, 0);
-    const paletteKey = (props.config && OUTFIT_PALETTES[props.config.bg]) ? props.config.bg : "emerald";
-    const outfit = OUTFIT_PALETTES[paletteKey];
-
-    const body = computeBodyProportions(profile, cfg);
-    const isFemale = body.gender === "female";
-    const cx = 90;
-
-    // Gradual body anchor geometry centered around cx = 90
-    const hs = body.heightScale;
-    const yHeadTop = 10 + (1 - hs) * 14;
-    const headScale = 0.68;
-    const headTx = cx - 60 * headScale * body.cheekScaleX;
-    const yNeckTop = yHeadTop + 56;
-    const yShoulder = yNeckTop + 16;
-    const yChest = yShoulder + 22;
-    const yWaist = yChest + 27 * hs;
-    const yHip = yWaist + 22 * hs;
-    const yShortEnd = yHip + (isFemale ? 27 : 31) * hs;
-    const yKnee = yShortEnd + 24 * hs;
-    const yAnkle = yKnee + 26 * hs;
-    const yShoeBottom = yAnkle + 11;
-
-    const armXTopL = cx - body.shoulderHalfW + 3;
-    const armXTopR = cx + body.shoulderHalfW - 3;
-    const elbowX_L = cx - Math.max(body.waistHalfW, body.chestHalfW) - body.armStrokeW * 0.85 - 5;
-    const elbowX_R = cx + Math.max(body.waistHalfW, body.chestHalfW) + body.armStrokeW * 0.85 + 5;
-    const handX_L = cx - body.hipHalfW - body.armStrokeW * 0.9 - 6;
-    const handX_R = cx + body.hipHalfW + body.armStrokeW * 0.9 + 6;
-    const yElbow = yShoulder + 32 * hs;
-    const yHand = yHip + 6;
-
-    const legX_L = cx - body.legSpread;
-    const legX_R = cx + body.legSpread;
-
-    const topPath = isFemale
-      ? `M${cx - body.neckHalfW - 2},${yShoulder - 1}
-         Q${cx},${yShoulder + 10} ${cx + body.neckHalfW + 2},${yShoulder - 1}
-         Q${cx + body.shoulderHalfW - 3},${yShoulder} ${cx + body.shoulderHalfW},${yShoulder + 11}
-         Q${cx + body.chestHalfW},${yChest} ${cx + body.waistHalfW},${yWaist}
-         Q${cx + body.hipHalfW + 1},${yHip - 4} ${cx + body.hipHalfW},${yHip + 2}
-         Q${cx},${yHip + 6} ${cx - body.hipHalfW},${yHip + 2}
-         Q${cx - body.hipHalfW - 1},${yHip - 4} ${cx - body.waistHalfW},${yWaist}
-         Q${cx - body.chestHalfW},${yChest} ${cx - body.shoulderHalfW},${yShoulder + 11}
-         Q${cx - body.shoulderHalfW + 3},${yShoulder} ${cx - body.neckHalfW - 2},${yShoulder - 1} Z`
-      : `M${cx - body.neckHalfW - 3},${yShoulder - 2}
-         Q${cx},${yShoulder + 10} ${cx + body.neckHalfW + 3},${yShoulder - 2}
-         Q${cx + body.shoulderHalfW - 2},${yShoulder} ${cx + body.shoulderHalfW},${yShoulder + 12}
-         Q${cx + body.chestHalfW},${yChest} ${cx + body.waistHalfW},${yWaist}
-         Q${cx + body.hipHalfW},${yHip - 3} ${cx + body.hipHalfW},${yHip + 3}
-         L${cx - body.hipHalfW},${yHip + 3}
-         Q${cx - body.hipHalfW},${yHip - 3} ${cx - body.waistHalfW},${yWaist}
-         Q${cx - body.chestHalfW},${yChest} ${cx - body.shoulderHalfW},${yShoulder + 12}
-         Q${cx - body.shoulderHalfW + 2},${yShoulder} ${cx - body.neckHalfW - 3},${yShoulder - 2} Z`;
-
-    const shortsPath = `
-      M${cx - body.hipHalfW - 0.5},${yHip - 1}
-      L${cx + body.hipHalfW + 0.5},${yHip - 1}
-      Q${cx + body.hipHalfW + 3},${yHip + 14} ${legX_R + body.thighHalfW + 1.5},${yShortEnd}
-      L${legX_R - body.thighHalfW + 1},${yShortEnd + 2}
-      L${cx},${yHip + 15}
-      L${legX_L + body.thighHalfW - 1},${yShortEnd + 2}
-      L${legX_L - body.thighHalfW - 1.5},${yShortEnd}
-      Q${cx - body.hipHalfW - 3},${yHip + 14} ${cx - body.hipHalfW - 0.5},${yHip - 1} Z
-    `;
-
-    function renderLeg(legCx, isRightLeg) {
-      const sign = isRightLeg ? 1 : -1;
-      const topW = body.thighHalfW;
-      const kneeW = Math.max(4.6, body.thighHalfW * 0.72);
-      const calfW = body.calfHalfW;
-      const ankW = Math.max(3.8, body.calfHalfW * 0.65);
-
-      const legD = `
-        M${legCx - topW},${yShortEnd - 4}
-        L${legCx + topW},${yShortEnd - 4}
-        Q${legCx + kneeW + 1},${yKnee} ${legCx + calfW},${yKnee + 8}
-        Q${legCx + calfW},${yAnkle - 8} ${legCx + ankW},${yAnkle}
-        L${legCx - ankW},${yAnkle}
-        Q${legCx - calfW},${yAnkle - 8} ${legCx - calfW},${yKnee + 8}
-        Q${legCx - kneeW - 1},${yKnee} ${legCx - topW},${yShortEnd - 4} Z
-      `;
-
-      // Athletic sock + crisp 3D sneaker
-      return h("g", null,
-        h("path", { d: legD, fill: `url(#limbGrad_${uid})` }),
-        // Subtle knee definition
-        h("path", {
-          d: `M${legCx - 3},${yKnee + 1} Q${legCx},${yKnee + 3} ${legCx + 3},${yKnee + 1}`,
-          stroke: skin.shadow,
-          strokeWidth: 1.1,
-          fill: "none",
-          opacity: 0.55
-        }),
-        // Crew sock collar
-        h("path", {
-          d: `M${legCx - ankW - 0.5},${yAnkle - 5} L${legCx + ankW + 0.5},${yAnkle - 5} L${legCx + ankW + 0.8},${yAnkle + 2} L${legCx - ankW - 0.8},${yAnkle + 2} Z`,
-          fill: "#FFFFFF"
-        }),
-        h("line", {
-          x1: legCx - ankW, y1: yAnkle - 3, x2: legCx + ankW, y2: yAnkle - 3,
-          stroke: outfit.top1, strokeWidth: 1.4
-        }),
-        // Running Shoe
-        h("path", {
-          d: `M${legCx - ankW - 2},${yAnkle + 1}
-              Q${legCx},${yAnkle - 1} ${legCx + sign * 4 + (sign > 0 ? ankW + 4 : -ankW - 4)},${yAnkle + 4}
-              Q${legCx + sign * 11},${yShoeBottom - 2} ${legCx + sign * 8},${yShoeBottom}
-              L${legCx - sign * 6},${yShoeBottom}
-              Q${legCx - sign * 8},${yShoeBottom - 2} ${legCx - ankW - 2},${yAnkle + 1} Z`,
-          fill: outfit.top2
-        }),
-        // White shoe midsole + highlight
-        h("rect", {
-          x: Math.min(legCx - 7, legCx + sign * 9) - 1,
-          y: yShoeBottom - 3.2,
-          width: 17,
-          height: 3.4,
-          rx: 1.7,
-          fill: outfit.shoe
-        }),
-        h("line", {
-          x1: legCx - 3, y1: yAnkle + 3.5, x2: legCx + sign * 4, y2: yAnkle + 4.8,
-          stroke: outfit.trim, strokeWidth: 1.4, strokeLinecap: "round"
-        })
-      );
-    }
-
-    function renderArm(topX, elbowX, handX, isRightArm) {
-      const sign = isRightArm ? 1 : -1;
-      const upperW = body.armStrokeW * 1.06;
-      const foreW = body.armStrokeW * 0.84;
-      const sleeveEndX = topX + (elbowX - topX) * 0.45;
-      const sleeveEndY = yShoulder + (yElbow - yShoulder) * 0.45;
-      const midX = elbowX + sign * 1.8;
-      return h("g", null,
-        // Upper arm (subtle bicep thickness scaling with weight/build)
-        h("path", {
-          d: `M${topX},${yShoulder + 6} Q${(topX + midX) / 2 + sign * 1.5},${(yShoulder + yElbow) / 2} ${midX},${yElbow}`,
-          stroke: `url(#limbGrad_${uid})`,
-          strokeWidth: upperW,
-          strokeLinecap: "round",
-          fill: "none"
-        }),
-        // Tapered forearm angling cleanly toward hand
-        h("path", {
-          d: `M${midX},${yElbow} Q${(midX + handX) / 2},${(yElbow + yHand) / 2} ${handX},${yHand}`,
-          stroke: `url(#limbGrad_${uid})`,
-          strokeWidth: foreW,
-          strokeLinecap: "round",
-          fill: "none"
-        }),
-        // Fitted shirt sleeve covering shoulder cap
-        h("path", {
-          d: `M${topX},${yShoulder + 6} L${sleeveEndX},${sleeveEndY}`,
-          stroke: `url(#topGrad_${uid})`,
-          strokeWidth: upperW + 2.4,
-          strokeLinecap: "round",
-          fill: "none"
-        }),
-        // Sleeve trim stripe
-        h("line", {
-          x1: sleeveEndX - sign * 2.5, y1: sleeveEndY + 2, x2: sleeveEndX + sign * 2.5, y2: sleeveEndY - 2,
-          stroke: outfit.trim, strokeWidth: 1.5, strokeLinecap: "round", opacity: 0.75
-        }),
-        // Stylized 3D hand
-        h("circle", {
-          cx: handX,
-          cy: yHand + 1.5,
-          r: Math.max(4.4, foreW * 0.62),
-          fill: skin.base,
-          stroke: skin.shadow,
-          strokeWidth: 0.85
-        })
-      );
-    }
-
-    const backHairGroup = h("g", {
-      transform: `translate(${headTx}, ${yHeadTop}) scale(${headScale * body.cheekScaleX}, ${headScale})`
-    }, renderBackHair(cfg.hairstyle, uid, hair, true));
-
-    const frontHeadGroup = h("g", {
-      transform: `translate(${headTx}, ${yHeadTop}) scale(${headScale * body.cheekScaleX}, ${headScale})`
-    }, renderHeadForeground(cfg, expr, uid, faceShape, skin, hair, eyeShape, eyeColor));
-
-    return h("svg", {
-      width,
-      height,
-      viewBox: "0 0 180 280",
-      "aria-label": props.ariaLabel || `Stoke Dynamic Body Avatar (${body.gender}, ${body.heightCm}cm, ${body.weightKg}kg)`,
+      "aria-label": props.ariaLabel || `Stoke Avatar (${body.gender}, ${body.heightCm}cm, ${body.weightKg}kg)`,
       "data-weight-kg": body.weightKg,
       "data-height-cm": body.heightCm,
       "data-size-factor": Number(body.sizeFactor.toFixed(3)),
+      "data-shoulder-half-w": Number(body.shoulderHalfW.toFixed(2)),
       "data-avatar-gender": body.gender,
-      style: {
-        display: "block",
-        width: "100%",
-        height: "100%",
-        overflow: "visible",
-        transition: "all 0.35s ease"
-      }
+      style: { display: "block", width: "100%", height: "100%", overflow: "visible" }
     },
-      buildCommonDefs(uid, skin, hair, eyeColor, outfit),
-      // Soft ambient ground shadow scaling proportionally with body stance
-      h("ellipse", {
-        cx,
-        cy: yShoeBottom + 2,
-        rx: 26 + body.sizeFactor * 16,
-        ry: 5.5,
-        fill: "rgba(5, 46, 22, 0.22)"
-      }),
-      // Back hair behind shoulders & neck
-      backHairGroup,
-      // Legs & Shoes
-      renderLeg(legX_L, false),
-      renderLeg(legX_R, true),
-      // Arms behind/beside torso
-      renderArm(armXTopL, elbowX_L, handX_L, false),
-      renderArm(armXTopR, elbowX_R, handX_R, true),
-      // Neck bridging head to upper torso
-      h("path", {
-        d: `M${cx - body.neckHalfW},${yNeckTop - 3} L${cx + body.neckHalfW},${yNeckTop - 3} L${cx + body.neckHalfW + 3},${yShoulder + 6} L${cx - body.neckHalfW - 3},${yShoulder + 6} Z`,
-        fill: `url(#neckGrad_${uid})`
-      }),
-      // Shorts / Bottoms
-      h("path", { d: shortsPath, fill: `url(#shortGrad_${uid})` }),
-      // Torso Athletic Shirt
-      h("path", { d: topPath, fill: `url(#topGrad_${uid})` }),
-      // Subtle 3D shirt vertical highlight & collarbone shadow
-      h("ellipse", {
-        cx: cx - body.chestHalfW * 0.2,
-        cy: yChest + 8,
-        rx: body.chestHalfW * 0.48,
-        ry: 18,
-        fill: "#FFFFFF",
-        opacity: 0.14
-      }),
-      // Collar trim + Shorts waistband accent
-      h("path", {
-        d: `M${cx - body.neckHalfW - 2.5},${yShoulder - 1} Q${cx},${yShoulder + 10.5} ${cx + body.neckHalfW + 2.5},${yShoulder - 1}`,
-        stroke: outfit.trim,
-        strokeWidth: 2,
-        fill: "none",
-        opacity: 0.9
-      }),
-      h("rect", {
-        x: cx - body.hipHalfW - 0.5,
-        y: yHip - 2,
-        width: (body.hipHalfW + 0.5) * 2,
-        height: 4.5,
-        rx: 2,
-        fill: outfit.accent,
-        opacity: 0.85
-      }),
-      // Subtle Stoke lightning crest on chest
-      h("polygon", {
-        points: `${cx + 1},${yChest - 5} ${cx - 4.5},${yChest + 2.5} ${cx - 0.3},${yChest + 2.5} ${cx - 1.5},${yChest + 9.5} ${cx + 4.5},${yChest + 1.5} ${cx + 0.3},${yChest + 1.5}`,
-        fill: outfit.trim,
-        opacity: 0.92
-      }),
-      // Lower torso contour line for realism across build changes
-      body.sizeFactor > 0.52 && h("path", {
-        d: `M${cx - body.waistHalfW * 0.55},${yWaist + 7} Q${cx},${yWaist + 12} ${cx + body.waistHalfW * 0.55},${yWaist + 7}`,
-        stroke: "rgba(0,0,0,0.16)",
-        strokeWidth: 1.4,
-        strokeLinecap: "round",
-        fill: "none"
-      }),
-      // Head & Custom Face Foreground
-      frontHeadGroup
+      h("defs", null,
+        h("radialGradient", { id: `skinGrad_${uid}`, cx: "38%", cy: "32%", r: "68%" },
+          h("stop", { offset: "0%", stopColor: skin.light }),
+          h("stop", { offset: "58%", stopColor: skin.base }),
+          h("stop", { offset: "100%", stopColor: skin.shadow })
+        ),
+        h("linearGradient", { id: `neckGrad_${uid}`, x1: "0%", y1: "0%", x2: "0%", y2: "100%" },
+          h("stop", { offset: "0%", stopColor: skin.shadow }),
+          h("stop", { offset: "45%", stopColor: skin.base }),
+          h("stop", { offset: "100%", stopColor: skin.shadow })
+        ),
+        h("linearGradient", { id: `shirtGrad_${uid}`, x1: "25%", y1: "0%", x2: "85%", y2: "100%" },
+          h("stop", { offset: "0%", stopColor: shirt.top1 }),
+          h("stop", { offset: "100%", stopColor: shirt.top2 })
+        ),
+        h("linearGradient", { id: `hairGrad_${uid}`, x1: "25%", y1: "0%", x2: "85%", y2: "100%" },
+          h("stop", { offset: "0%", stopColor: hair.light }),
+          h("stop", { offset: "48%", stopColor: hair.base }),
+          h("stop", { offset: "100%", stopColor: hair.dark })
+        ),
+        h("radialGradient", { id: `iris_${uid}_left`, cx: "45%", cy: "40%", r: "60%" },
+          h("stop", { offset: "0%", stopColor: eyeColor.inner }),
+          h("stop", { offset: "100%", stopColor: eyeColor.outer })
+        ),
+        h("radialGradient", { id: `iris_${uid}_right`, cx: "45%", cy: "40%", r: "60%" },
+          h("stop", { offset: "0%", stopColor: eyeColor.inner }),
+          h("stop", { offset: "100%", stopColor: eyeColor.outer })
+        ),
+        h("radialGradient", { id: `cheek_${uid}`, cx: "50%", cy: "50%", r: "50%" },
+          h("stop", { offset: "0%", stopColor: skin.blush, stopOpacity: 0.36 }),
+          h("stop", { offset: "100%", stopColor: skin.blush, stopOpacity: 0 })
+        ),
+        h("clipPath", { id: `portraitClip_${uid}` },
+          h("circle", { cx: 60, cy: 60, r: 58 })
+        )
+      ),
+      h("g", { clipPath: `url(#portraitClip_${uid})` },
+        // 1. Back hair volume (scaled cleanly with fixed head transform)
+        h("g", { transform: headTransform },
+          renderBackHair(cfg.hairstyle, uid, hair)
+        ),
+        // 2. Neck & gradual height/weight-responsive athletic upper body / shoulders
+        h("g", { style: { transition: "all 0.25s ease" } },
+          h("path", {
+            d: `M${cx - body.neckHalfW},71 L${cx + body.neckHalfW},71 L${cx + body.neckHalfW + 2.5},96 L${cx - body.neckHalfW - 2.5},96 Z`,
+            fill: `url(#neckGrad_${uid})`
+          }),
+          h("path", {
+            d: `M${cx - body.neckHalfW},72 Q${cx},82 ${cx + body.neckHalfW},72 L${cx + body.neckHalfW},80 Q${cx},89 ${cx - body.neckHalfW},80 Z`,
+            fill: skin.shadow,
+            opacity: 0.44
+          }),
+          // Athletic upper chest & shoulders scaling gradually from saved height & weight
+          h("path", { d: shirtPath, fill: `url(#shirtGrad_${uid})` }),
+          // Soft specular shoulder/chest highlight
+          h("ellipse", {
+            cx: cx - body.shoulderHalfW * 0.25,
+            cy: shoulderY + 13,
+            rx: body.shoulderHalfW * 0.45,
+            ry: 7,
+            fill: "#FFFFFF",
+            opacity: 0.14
+          }),
+          // Neckline collar trim
+          h("path", {
+            d: `M${cx - body.neckHalfW - 2.6},${shoulderY - 1.5} Q${cx},${shoulderY + 12.6} ${cx + body.neckHalfW + 2.6},${shoulderY - 1.5}`,
+            stroke: shirt.trim,
+            strokeWidth: 2,
+            strokeLinecap: "round",
+            fill: "none",
+            opacity: 0.92
+          })
+        ),
+        // 3. Invariant 3D Cartoon Head, Face Features, Expressions & Front Hair
+        h("g", { transform: headTransform },
+          h("g", null,
+            h("ellipse", { cx: 28.5, cy: 58, rx: 4.5, ry: 7.4, fill: skin.base }),
+            h("path", { d: "M27.4,54 C26,56.5 26.2,60 28.2,61.6", stroke: skin.shadow, strokeWidth: 1.35, strokeLinecap: "round", fill: "none" }),
+            h("ellipse", { cx: 91.5, cy: 58, rx: 4.5, ry: 7.4, fill: skin.base }),
+            h("path", { d: "M92.6,54 C94,56.5 93.8,60 91.8,61.6", stroke: skin.shadow, strokeWidth: 1.35, strokeLinecap: "round", fill: "none" })
+          ),
+          h("path", { d: faceShape.path, fill: `url(#skinGrad_${uid})` }),
+          h("ellipse", { cx: 52, cy: 36, rx: 14, ry: 6, fill: skin.light, opacity: 0.32 }),
+          h("ellipse", { cx: 38.5, cy: 65, rx: 8.5, ry: 5.5, fill: `url(#cheek_${uid})` }),
+          h("ellipse", { cx: 81.5, cy: 65, rx: 8.5, ry: 5.5, fill: `url(#cheek_${uid})` }),
+          h("path", { d: "M31,42 C34,30 46,26 60,26 C74,26 86,30 89,42 C82,34 72,32 60,32 C48,32 38,34 31,42 Z", fill: skin.shadow, opacity: 0.16 }),
+          cfg.gender === "male" && renderFacialHair(cfg.facialHair, hair),
+          renderEye("left", eyeShape, eyeColor, expr, uid, cfg.gender, skin.shadow),
+          renderEye("right", eyeShape, eyeColor, expr, uid, cfg.gender, skin.shadow),
+          renderEyebrow("left", cfg.eyebrowStyle, expr, cfg.gender, hair.dark),
+          renderEyebrow("right", cfg.eyebrowStyle, expr, cfg.gender, hair.dark),
+          renderNose(cfg.noseStyle, skin),
+          renderLipsAndExpression(cfg.lipStyle, expr, cfg.gender, skin),
+          renderFrontHair(cfg.hairstyle, uid, hair)
+        )
+      )
     );
   }
 
@@ -1092,12 +788,10 @@
     LIP_STYLES: LIP_STYLES,
     FACIAL_HAIRS: FACIAL_HAIRS,
     EXPRESSIONS: EXPRESSIONS,
-    BODY_ADJUST_STEPS: BODY_ADJUST_STEPS,
     resolveGenderFromProfile: resolveGenderFromProfile,
     computeBodyProportions: computeBodyProportions,
     normalizeFaceConfig: normalizeFaceConfig,
     randomizeFaceConfig: randomizeFaceConfig,
-    FaceAvatarSvg: FaceAvatarSvg,
-    BodyAvatarSvg: BodyAvatarSvg
+    FaceAvatarSvg: FaceAvatarSvg
   };
 })(window);

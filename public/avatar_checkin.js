@@ -75,7 +75,6 @@
     lipStyle: "natural",
     facialHair: "stubble",
     expression: "smile",
-    bodyAdjust: 0,
     bg: "emerald",
     frame: "aura",
     accessory: "none"
@@ -95,77 +94,9 @@
     };
   }
 
-  function StokeBodyAvatar({ config, profile = {}, name = "Athlete", width = 122, height = 196, onClick = null, expressionOverride = null, showEditDot = false }) {
-    const faceEng = global.StokeFaceAvatar;
-    const genderHint = profile?.sex || profile?.gender;
-    const c = normalizeAvatarConfig(config, genderHint);
-    const pal = BG_PALETTES.find((p) => p.id === c.bg) || BG_PALETTES[0];
-    const acc = ACCESSORIES.find((a) => a.id === c.accessory) || ACCESSORIES[0];
-    const BodySvg = faceEng && faceEng.BodyAvatarSvg;
-    const bodyProps = faceEng ? faceEng.computeBodyProportions(profile, c) : null;
-
-    return React.createElement("div", {
-      onClick: onClick || undefined,
-      role: onClick ? "button" : undefined,
-      "aria-label": onClick ? "Customize Body Avatar" : `${name} Body Avatar`,
-      style: {
-        width,
-        height,
-        position: "relative",
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-        cursor: onClick ? "pointer" : "default",
-        filter: `drop-shadow(0 8px 18px ${pal.grad[0]}44)`,
-        userSelect: "none",
-        transition: "transform 0.2s ease, width 0.3s ease"
-      }
-    },
-    BodySvg
-      ? React.createElement(BodySvg, {
-          config: c,
-          profile: profile,
-          width: width,
-          height: height,
-          expressionOverride: expressionOverride,
-          ariaLabel: `${name} Dynamic Body Avatar (${bodyProps ? `${bodyProps.gender}, ${bodyProps.heightCm}cm, ${bodyProps.weightKg}kg` : "athlete"})`
-        })
-      : React.createElement(StokeAvatar, { config: c, name, size: Math.min(width, 96), expressionOverride, genderHint }),
-    acc.badge && React.createElement("span", {
-      style: {
-        position: "absolute",
-        top: 2,
-        right: 4,
-        fontSize: Math.max(12, Math.round(width * 0.16)),
-        lineHeight: 1,
-        filter: "drop-shadow(0 2px 4px rgba(0,0,0,0.35))",
-        pointerEvents: "none"
-      }
-    }, acc.badge),
-    showEditDot && React.createElement("span", {
-      style: {
-        position: "absolute",
-        bottom: 6,
-        right: 4,
-        width: 22,
-        height: 22,
-        borderRadius: "50%",
-        background: "linear-gradient(135deg, #237547 0%, #2ED4BF 100%)",
-        border: "1.5px solid #FFFFFF",
-        color: "#FFFFFF",
-        fontSize: 11,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        fontWeight: 900,
-        boxShadow: "0 2px 6px rgba(0,0,0,0.28)"
-      }
-    }, "✎"));
-  }
-
-  function StokeAvatar({ config, name = "Athlete", size = 38, onClick = null, showEditDot = false, expressionOverride = null, genderHint = null }) {
-    const c = normalizeAvatarConfig(config, genderHint);
+  function StokeAvatar({ config, profile = null, name = "Athlete", size = 38, onClick = null, showEditDot = false, expressionOverride = null, genderHint = null }) {
+    const resolvedHint = genderHint || (profile && (profile.sex || profile.gender));
+    const c = normalizeAvatarConfig(config, resolvedHint);
     const pal = BG_PALETTES.find((p) => p.id === c.bg) || BG_PALETTES[0];
     const frm = FRAMES.find((f) => f.id === c.frame) || FRAMES[1];
     const acc = ACCESSORIES.find((a) => a.id === c.accessory) || ACCESSORIES[0];
@@ -175,7 +106,7 @@
     return React.createElement("div", {
       onClick: onClick || undefined,
       role: onClick ? "button" : undefined,
-      "aria-label": onClick ? "Customize Face Avatar" : `${name} Face Avatar`,
+      "aria-label": onClick ? "Customize Fitness Avatar" : `${name} Avatar`,
       style: {
         width: size,
         height: size,
@@ -211,10 +142,11 @@
     FaceSvg
       ? React.createElement(FaceSvg, {
           config: c,
+          profile: profile,
           size: Math.round(size * 0.92),
           expressionOverride: expressionOverride,
-          genderHint: genderHint,
-          ariaLabel: `${name} 3D Face Avatar`
+          genderHint: resolvedHint,
+          ariaLabel: `${name} Cartoon Avatar`
         })
       : React.createElement("span", { style: { fontSize: Math.round(size * 0.42), fontWeight: 900 } }, letter)),
     acc.badge && React.createElement("span", {
@@ -254,21 +186,18 @@
     const faceEng = global.StokeFaceAvatar;
     const profileGenderHint = profile?.sex || profile?.gender;
     const [draft, setDraft] = useState(() => normalizeAvatarConfig(profile?.avatar_config, profileGenderHint));
-    const [activeCat, setActiveCat] = useState("body");
-    const [previewMode, setPreviewMode] = useState("body");
+    const [activeCat, setActiveCat] = useState("face");
     const [saving, setSaving] = useState(false);
 
     useEffect(() => {
       if (isOpen) {
         setDraft(normalizeAvatarConfig(profile?.avatar_config, profileGenderHint));
-        setActiveCat("body");
-        setPreviewMode("body");
+        setActiveCat("face");
       }
     }, [isOpen, profile?.avatar_config, profileGenderHint]);
 
     const categories = useMemo(() => {
       const base = [
-        { id: "body", label: "Body & Size", icon: "🧍" },
         { id: "face", label: "Face & Skin", icon: "🧑" },
         { id: "hair", label: "Hair", icon: "💇" },
         { id: "eyes", label: "Eyes & Brows", icon: "👀" },
@@ -278,7 +207,7 @@
         base.push({ id: "beard", label: "Beard", icon: "🧔" });
       }
       base.push({ id: "mood", label: "Expression", icon: "😊" });
-      base.push({ id: "aura", label: "Outfit & Aura", icon: "✨" });
+      base.push({ id: "aura", label: "Aura & Flair", icon: "✨" });
       return base;
     }, [draft.gender]);
 
@@ -321,7 +250,12 @@
     async function handleSaveAvatar() {
       setSaving(true);
       const cleanConfig = normalizeAvatarConfig(draft, profileGenderHint);
-      const nextProf = { ...(profile || {}), avatar_config: cleanConfig };
+      const nextProf = {
+        ...(profile || {}),
+        sex: cleanConfig.gender,
+        gender: cleanConfig.gender,
+        avatar_config: cleanConfig
+      };
       if (typeof setProfile === "function") setProfile(nextProf);
       try {
         localStorage.setItem("stoke_profile", JSON.stringify(nextProf));
@@ -335,7 +269,7 @@
             weight: Number(nextProf.weightKg || nextProf.weight) || 73,
             height: Number(nextProf.heightCm || nextProf.height) || 175,
             age: parseInt(nextProf.age, 10) || 25,
-            gender: nextProf.sex || nextProf.gender || cleanConfig.gender || "male",
+            gender: cleanConfig.gender,
             avatar_config: cleanConfig
           });
         } catch { }
@@ -346,7 +280,7 @@
           type: "avatar",
           key: `avatar:${Date.now()}`,
           title: "Avatar Look Updated! ✨",
-          subtitle: "Body & face synced to your Home Card & Profile",
+          subtitle: "Synced to your Profile, Squad & Weekly Wrapped",
           icon: cleanConfig.gender === "female" ? "👩" : "🧑"
         });
       }
@@ -355,9 +289,6 @@
 
     const activePal = BG_PALETTES.find((p) => p.id === draft.bg) || BG_PALETTES[0];
     const previewProfile = { ...(profile || {}), sex: draft.gender, gender: draft.gender };
-    const bodyStats = faceEng
-      ? faceEng.computeBodyProportions(previewProfile, draft)
-      : { heightCm: 175, weightKg: 73, buildLabel: "Balanced Build", bodyAdjust: 0 };
     const genderHairList = faceEng
       ? [
           ...faceEng.HAIRSTYLES.filter((x) => x.gender === draft.gender),
@@ -448,7 +379,7 @@
     },
     React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 } },
       React.createElement("div", null,
-        React.createElement("div", { style: { fontSize: 10, fontWeight: 900, color: "#21865B", letterSpacing: 1.2, textTransform: "uppercase" } }, "Dynamic Avatar Studio"),
+        React.createElement("div", { style: { fontSize: 10, fontWeight: 900, color: "#21865B", letterSpacing: 1.2, textTransform: "uppercase" } }, "Avatar Studio"),
         React.createElement("h3", { style: { margin: "2px 0 0", fontSize: 18.5, fontWeight: 900, color: "var(--text-primary)" } }, "Customize Your Vibe")),
       React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6 } },
         React.createElement("button", {
@@ -464,58 +395,19 @@
           style: { width: 30, height: 30, borderRadius: "50%", background: "var(--surface-secondary)", border: "1px solid var(--border-divider)", color: "var(--text-primary)", cursor: "pointer", fontWeight: 800 }
         }, "✕"))),
 
-    // Centered Live Dynamic Body + Face Preview
+    // Centered Live Avatar Preview (with saved height & weight proportions)
     React.createElement("div", {
       style: {
-        display: "flex", flexDirection: "column", alignItems: "center", gap: 6, marginBottom: 10
+        display: "flex", flexDirection: "column", alignItems: "center", gap: 8, marginBottom: 10
       }
     },
-    React.createElement("div", {
-      style: {
-        display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", marginBottom: 2
-      }
-    },
-    React.createElement("span", {
-      style: {
-        fontSize: 10, fontWeight: 800, color: "#1B5E36", background: "rgba(110, 231, 183, 0.30)",
-        border: "1px solid rgba(35,117,71,0.22)", padding: "3px 8px", borderRadius: 999
-      }
-    }, `${bodyStats.heightCm} cm · ${bodyStats.weightKg} kg · ${bodyStats.buildLabel}`),
-    React.createElement("div", {
-      style: {
-        display: "inline-flex", background: "var(--surface-secondary)", padding: 2, borderRadius: 999,
-        border: "1px solid var(--border-divider)"
-      }
-    },
-    [{ id: "body", l: "Full Body" }, { id: "face", l: "Face" }].map((pm) => {
-      const act = previewMode === pm.id;
-      return React.createElement("button", {
-        key: pm.id, type: "button",
-        onClick: () => setPreviewMode(pm.id),
-        style: {
-          padding: "3px 9px", borderRadius: 999, border: "none", cursor: "pointer",
-          background: act ? "#237547" : "transparent",
-          color: act ? "#FFFFFF" : "var(--text-secondary)",
-          fontSize: 10, fontWeight: 800
-        }
-      }, pm.l);
-    }))),
-
-    previewMode === "body"
-      ? React.createElement("div", {
-          style: {
-            height: 152, display: "flex", alignItems: "center", justifyContent: "center"
-          }
-        },
-        React.createElement(StokeBodyAvatar, {
-          config: draft,
-          profile: previewProfile,
-          name: profile?.name || "Athlete",
-          width: 96,
-          height: 150
-        }))
-      : React.createElement(StokeAvatar, { config: draft, name: profile?.name || "Athlete", size: 108, genderHint: draft.gender }),
-
+    React.createElement(StokeAvatar, {
+      config: draft,
+      profile: previewProfile,
+      name: profile?.name || "Athlete",
+      size: 108,
+      genderHint: draft.gender
+    }),
     React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
       React.createElement("span", { style: { fontSize: 13.5, fontWeight: 900, color: "var(--text-primary)" } }, profile?.name || "Athlete"),
       React.createElement("span", { style: { fontSize: 10.5, fontWeight: 800, color: "#21865B", background: "rgba(46,212,191,0.18)", padding: "2px 8px", borderRadius: 999 } }, `Lvl ${userLevel}`))),
@@ -572,39 +464,6 @@
 
     // Scrollable Feature Options Body
     React.createElement("div", { style: { padding: "14px 18px 8px", overflowY: "auto", flex: 1 } },
-    faceEng && activeCat === "body" && React.createElement(React.Fragment, null,
-      React.createElement("div", {
-        style: {
-          background: "rgba(35, 117, 71, 0.08)",
-          border: "1px solid rgba(46, 212, 191, 0.30)",
-          borderRadius: 16,
-          padding: "12px 14px",
-          marginBottom: 14
-        }
-      },
-      React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 } },
-        React.createElement("div", { style: { fontSize: 12, fontWeight: 900, color: "var(--text-primary)" } }, "Fitness Profile Proportion Sync"),
-        React.createElement("span", { style: { fontSize: 10.5, fontWeight: 800, color: "#21865B" } }, draft.bodyAdjust === 0 ? "Auto Synced" : "Manual Adjust")),
-      React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginBottom: 8 } },
-        [
-          { k: "Height", v: `${bodyStats.heightCm} cm` },
-          { k: "Weight", v: `${bodyStats.weightKg} kg` },
-          { k: "Build Guide", v: bodyStats.buildLabel.replace(" Build", "") }
-        ].map((st) => React.createElement("div", {
-          key: st.k,
-          style: {
-            background: "var(--surface-primary)", border: "1px solid var(--border-divider)",
-            borderRadius: 10, padding: "7px 8px", textAlign: "center"
-          }
-        },
-        React.createElement("div", { style: { fontSize: 9.5, fontWeight: 700, color: "var(--text-secondary)", textTransform: "uppercase" } }, st.k),
-        React.createElement("div", { style: { fontSize: 13, fontWeight: 900, color: "var(--text-primary)", marginTop: 2 } }, st.v)))),
-      React.createElement("div", { style: { fontSize: 11, color: "var(--text-secondary)", lineHeight: 1.4 } },
-        "Height & weight are used together as an approximate visual guide. Weight updates in Profile or Weight Telemetry resize your Home avatar smoothly.")),
-
-      renderOptionPillRow("Manual Body Build Fine-Tune", faceEng.BODY_ADJUST_STEPS, draft.bodyAdjust ?? 0, (v) => { setDraft((d) => ({ ...d, bodyAdjust: v })); setPreviewMode("body"); }, 2)
-    ),
-
     faceEng && activeCat === "face" && React.createElement(React.Fragment, null,
       renderOptionPillRow("Face Shape", faceEng.FACE_SHAPES, draft.faceShape, (v) => setDraft((d) => ({ ...d, faceShape: v })), 2),
       renderSwatchRow("Skin Tone", faceEng.SKIN_TONES, draft.skinTone, (v) => setDraft((d) => ({ ...d, skinTone: v })), "base")
@@ -895,10 +754,11 @@
           React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0 } },
             React.createElement(StokeAvatar, {
               config: profile?.avatar_config,
+              profile: profile,
               name: profile?.name || "Athlete",
               size: 40,
               expressionOverride: liveExpr,
-              genderHint: profile?.gender,
+              genderHint: profile?.sex || profile?.gender,
               onClick: onOpenAvatar || undefined
             }),
             React.createElement("div", { style: { minWidth: 0 } },
@@ -913,11 +773,9 @@
       }
     }
 
-    // Hero Feeling & Dynamic Height/Weight Body Avatar Card on Home (Mint / Emerald / Aqua)
+    // Hero Feeling & Compact Cartoon Avatar Card on Home (Mint / Emerald / Aqua)
     const auraBg = "radial-gradient(circle at 76% 44%, rgba(46, 212, 191, 0.30), rgba(52, 211, 153, 0.14) 55%, transparent 78%)";
-    const faceEng = global.StokeFaceAvatar;
     const effectiveGenderHint = profile?.sex || profile?.gender;
-    const homeBodyStats = faceEng ? faceEng.computeBodyProportions(profile, normalizeAvatarConfig(profile?.avatar_config, effectiveGenderHint)) : { heightCm: 175, weightKg: 73, buildLabel: "Balanced Build" };
 
     const statusLine = checkin
       ? (activeEnergy >= 4 ? `You're crushing it · ${moodMeta.label}` : activeEnergy === 3 ? `You're doing well · ${moodMeta.label}` : `Recover & recharge · ${moodMeta.label}`)
@@ -938,25 +796,25 @@
         overflow: "hidden"
       }
     },
-    // Soft Aurora Mint/Aqua Ambient Glow behind the Dynamic Body Avatar
+    // Soft Aurora Mint/Aqua Ambient Glow behind the upper-right Avatar
     React.createElement("div", {
       style: { position: "absolute", inset: 0, background: auraBg, pointerEvents: "none" }
     }),
 
-    // Top Split: Headline + Mood Pills (Left) & Full Dynamic Height/Weight Body Avatar (Right)
+    // Top Split: Headline + Mood Pills (Left) & Compact Upper-Right Cartoon Avatar (Right)
     React.createElement("div", {
       style: {
         display: "flex",
-        alignItems: "flex-end",
+        alignItems: "center",
         justifyContent: "space-between",
-        gap: 6,
+        gap: 10,
         position: "relative",
         zIndex: 2,
-        marginBottom: 8
+        marginBottom: 12
       }
     },
-    React.createElement("div", { style: { flex: 1, minWidth: 0, paddingBottom: 8 } },
-      React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", marginBottom: 6 } },
+    React.createElement("div", { style: { flex: 1, minWidth: 0 } },
+      React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 6 } },
         React.createElement("span", {
           style: {
             fontSize: 10, fontWeight: 900, letterSpacing: 0.7, textTransform: "uppercase",
@@ -965,20 +823,13 @@
           }
         }, checkin ? "Vibe Logged ✓" : "Daily Check-In · +15 XP"),
         onOpenAvatar && React.createElement("button", {
-          type: "button", onClick: onOpenAvatar, title: "Customize Avatar & Body Build",
+          type: "button", onClick: onOpenAvatar, title: "Customize Avatar",
           style: {
             background: "var(--surface-secondary)", border: "1px solid var(--border-divider)",
             borderRadius: 999, padding: "2px 8px", fontSize: 10, fontWeight: 800,
             color: "#21865B", cursor: "pointer"
           }
-        }, "✨ Customize"),
-        React.createElement("span", {
-          style: {
-            fontSize: 9.5, fontWeight: 800, color: "var(--text-secondary)",
-            background: "var(--surface-secondary)", border: "1px solid var(--border-divider)",
-            padding: "2px 7px", borderRadius: 999
-          }
-        }, `${homeBodyStats.heightCm}cm · ${homeBodyStats.weightKg}kg`)),
+        }, "✨ Customize")),
 
       React.createElement("h3", {
         style: {
@@ -1007,25 +858,24 @@
           React.createElement("span", null, m.label));
         }))),
 
-    // Right: Dynamic Height/Weight 3D Full Body + Custom Face Avatar
+    // Right: Existing Compact Upper-Right Avatar (dynamically sized shoulders/torso from height & weight)
     React.createElement("div", {
       style: {
         flexShrink: 0,
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        justifyContent: "flex-end",
-        marginBottom: -12,
-        marginRight: -6
+        justifyContent: "center",
+        gap: 4
       }
     },
-    React.createElement(StokeBodyAvatar, {
+    React.createElement(StokeAvatar, {
       config: profile?.avatar_config,
-      profile: profile || {},
+      profile: profile,
       name: profile?.name || "Athlete",
-      width: compact ? 88 : 124,
-      height: compact ? 142 : 198,
+      size: compact ? 74 : 98,
       expressionOverride: liveExpr,
+      genderHint: effectiveGenderHint,
       showEditDot: Boolean(onOpenAvatar),
       onClick: onOpenAvatar || undefined
     }))),
@@ -1045,6 +895,7 @@
       React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 9, minWidth: 0 } },
         React.createElement(StokeAvatar, {
           config: profile?.avatar_config,
+          profile: profile,
           name: profile?.name || "Athlete",
           size: 36,
           expressionOverride: liveExpr,
@@ -1139,7 +990,6 @@
     MOODS,
     normalizeAvatarConfig,
     StokeAvatar,
-    StokeBodyAvatar,
     AvatarStudioModal,
     MoodCheckinCard,
     getTodayCheckin,

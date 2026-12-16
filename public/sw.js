@@ -1,12 +1,12 @@
-// STOKE Service Worker (v1.3.9) - Dynamic Body-Size & 3D Bitmoji Face Avatar
-const CACHE_NAME = 'stoke-shell-v57';
+// STOKE Service Worker (v1.4.0) - Height & Weight Proportioned Cartoon Avatar
+const CACHE_NAME = 'stoke-shell-v58';
 const CORE_ASSETS = [
   './',
   './index.html',
   './aurora_bg.js?v=5',
   './progression_engine.js?v=1',
-  './face_avatar_engine.js?v=2',
-  './avatar_checkin.js?v=4',
+  './face_avatar_engine.js?v=3',
+  './avatar_checkin.js?v=5',
   './social_squad.js?v=1',
   './coach_bestie.js?v=1',
   './weekly_wrapped.js?v=2',

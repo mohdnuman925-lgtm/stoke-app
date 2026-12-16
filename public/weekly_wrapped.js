@@ -128,7 +128,69 @@
     return localSummary;
   }
 
-  function drawWrappedCardCanvas({ athleteName = "Athlete", level = 1, streakDays = 0, stats = {} }) {
+  function drawWrappedFaceBadge(ctx, cx, cy, r, rawCfg) {
+    const faceEng = global.StokeFaceAvatar;
+    const cfg = global.StokeAvatarCheckin?.normalizeAvatarConfig
+      ? global.StokeAvatarCheckin.normalizeAvatarConfig(rawCfg)
+      : (rawCfg || { gender: "male", skinTone: "golden", hairColor: "espresso", facialHair: "stubble" });
+    const skin = faceEng?.SKIN_TONES?.find((s) => s.id === cfg.skinTone)?.base || "#E6AD7D";
+    const skinShadow = faceEng?.SKIN_TONES?.find((s) => s.id === cfg.skinTone)?.shadow || "#B5784B";
+    const hair = faceEng?.HAIR_COLORS?.find((h) => h.id === cfg.hairColor)?.base || "#3B261B";
+    const pal = global.StokeAvatarCheckin?.BG_PALETTES?.find((p) => p.id === cfg.bg)?.grad || ["#14532D", "#237547"];
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    const bgG = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    bgG.addColorStop(0, pal[0]);
+    bgG.addColorStop(1, pal[1]);
+    ctx.fillStyle = bgG;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "#2ED4BF";
+    ctx.stroke();
+    ctx.clip();
+
+    // Neck only
+    ctx.fillStyle = skinShadow;
+    ctx.fillRect(cx - r * 0.24, cy + r * 0.42, r * 0.48, r * 0.65);
+
+    // Face head
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + r * 0.04, r * 0.56, r * 0.64, 0, 0, Math.PI * 2);
+    ctx.fillStyle = skin;
+    ctx.fill();
+
+    // Hair top
+    ctx.beginPath();
+    ctx.arc(cx, cy - r * 0.14, r * 0.58, Math.PI * 0.95, Math.PI * 2.05);
+    ctx.fillStyle = hair;
+    ctx.fill();
+
+    // Eyes & Smile
+    ctx.fillStyle = "#1E293B";
+    ctx.beginPath();
+    ctx.arc(cx - r * 0.2, cy - r * 0.02, r * 0.075, 0, Math.PI * 2);
+    ctx.arc(cx + r * 0.2, cy - r * 0.02, r * 0.075, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (cfg.gender === "male" && cfg.facialHair && cfg.facialHair !== "none") {
+      ctx.beginPath();
+      ctx.arc(cx, cy + r * 0.22, r * 0.36, 0.2, Math.PI - 0.2);
+      ctx.strokeStyle = hair;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(cx, cy + r * 0.2, r * 0.2, 0.2, Math.PI - 0.2);
+    ctx.strokeStyle = "#7F2730";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawWrappedCardCanvas({ athleteName = "Athlete", level = 1, streakDays = 0, stats = {}, avatarConfig = null }) {
     const W = 540, H = 960;
     const canvas = document.createElement("canvas");
     canvas.width = W;
@@ -159,20 +221,23 @@
     // Header
     ctx.textAlign = "center";
     ctx.fillStyle = "#6EE7B7";
-    ctx.font = "900 18px 'Space Grotesk', -apple-system, sans-serif";
-    ctx.fillText("STOKE FITNESS ⚡", W / 2, 74);
+    ctx.font = "900 17px 'Space Grotesk', -apple-system, sans-serif";
+    ctx.fillText("STOKE FITNESS ⚡", W / 2, 54);
 
     ctx.fillStyle = "#A7F3D0";
-    ctx.font = "700 13px 'Space Grotesk', -apple-system, sans-serif";
-    ctx.fillText(`WEEKLY WRAPPED · ${formatRangeLabel(stats.start_date, stats.end_date).toUpperCase()}`, W / 2, 102);
+    ctx.font = "700 12.5px 'Space Grotesk', -apple-system, sans-serif";
+    ctx.fillText(`WEEKLY WRAPPED · ${formatRangeLabel(stats.start_date, stats.end_date).toUpperCase()}`, W / 2, 78);
+
+    // Face Avatar Portrait Medallion
+    drawWrappedFaceBadge(ctx, W / 2, 118, 25, avatarConfig);
 
     ctx.fillStyle = "#FFFFFF";
-    ctx.font = "900 32px 'Space Grotesk', -apple-system, sans-serif";
-    ctx.fillText(athleteName, W / 2, 160);
+    ctx.font = "900 28px 'Space Grotesk', -apple-system, sans-serif";
+    ctx.fillText(athleteName, W / 2, 174);
 
     ctx.fillStyle = "#2ED4BF";
-    ctx.font = "800 15px 'Space Grotesk', -apple-system, sans-serif";
-    ctx.fillText(`LEVEL ${level} · ${streakDays}-DAY STREAK 🔥`, W / 2, 192);
+    ctx.font = "800 14.5px 'Space Grotesk', -apple-system, sans-serif";
+    ctx.fillText(`LEVEL ${level} · ${streakDays}-DAY STREAK 🔥`, W / 2, 202);
 
     // Hero Metric: Distance + Active Days
     ctx.fillStyle = "rgba(255,255,255,0.08)";
@@ -311,7 +376,7 @@
     const activeDays = Number(weeklyStats.activeDays) || 0;
 
     async function handleShare() {
-      const dataUrl = drawWrappedCardCanvas({ athleteName, level, streakDays, stats: weeklyStats });
+      const dataUrl = drawWrappedCardCanvas({ athleteName, level, streakDays, stats: weeklyStats, avatarConfig: profile?.avatar_config });
       try {
         if (navigator.share && navigator.canShare) {
           const blob = await (await fetch(dataUrl)).blob();
@@ -358,7 +423,7 @@
 
     React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 16px 10px", zIndex: 20 } },
       React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
-        global.StokeAvatarCheckin?.StokeAvatar && React.createElement(global.StokeAvatarCheckin.StokeAvatar, { config: profile?.avatar_config, name: athleteName, size: 28 }),
+        global.StokeAvatarCheckin?.StokeAvatar && React.createElement(global.StokeAvatarCheckin.StokeAvatar, { config: profile?.avatar_config, name: athleteName, size: 34 }),
         React.createElement("span", { style: { fontSize: 13, fontWeight: 900, color: "#6EE7B7" } }, "STOKE WRAPPED"),
         React.createElement("span", { style: { fontSize: 11, color: "#A7F3D0" } }, formatRangeLabel(weeklyStats.start_date, weeklyStats.end_date))),
       React.createElement("button", { type: "button", onClick: onClose, style: { background: "rgba(255,255,255,0.12)", border: "none", color: "#FFFFFF", width: 30, height: 30, borderRadius: "50%", cursor: "pointer" } }, "✕")),

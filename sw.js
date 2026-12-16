@@ -1,15 +1,15 @@
-// STOKE Service Worker (v1.3.7) - High performance offline shell cache with 3D Athlete Hero Avatar
-const CACHE_NAME = 'stoke-shell-v55';
+// STOKE Service Worker (v1.3.8) - High performance offline shell cache with 3D Bitmoji-Style Face Avatar
+const CACHE_NAME = 'stoke-shell-v56';
 const CORE_ASSETS = [
   './',
   './index.html',
   './aurora_bg.js?v=5',
-  './athlete_body_avatar.png',
   './progression_engine.js?v=1',
-  './avatar_checkin.js?v=2',
+  './face_avatar_engine.js?v=1',
+  './avatar_checkin.js?v=3',
   './social_squad.js?v=1',
   './coach_bestie.js?v=1',
-  './weekly_wrapped.js?v=1',
+  './weekly_wrapped.js?v=2',
   './react.min.js',
   './react-dom.min.js',
   './babel.min.js',

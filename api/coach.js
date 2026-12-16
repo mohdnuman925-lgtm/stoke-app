@@ -44,11 +44,16 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { message, history = [], profile = {}, goals = {}, remaining = {} } = req.body || {};
+    const { message, history = [], profile = {}, goals = {}, remaining = {}, persona = 'bestie', contextExtras = {} } = req.body || {};
 
     if (!message || typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ error: 'Message query is required.' });
     }
+
+    const athleteName = profile.name ? profile.name.trim().split(' ')[0] : 'Athlete';
+    const goalType = profile.goalType ? String(profile.goalType).toUpperCase() : 'MAINTAIN';
+    const weightKg = profile.weightKg || 70;
+    const isBestie = String(persona).toLowerCase() !== 'pro';
 
     const geminiKey = process.env.GEMINI_API_KEY;
     if (!geminiKey) {
@@ -68,7 +73,7 @@ export default async function handler(req, res) {
           success: true,
           source: 'universal_coach_engine',
           model: 'offline-local-engine',
-          autoTitle: fallback.autoTitle || 'Coach Consultation',
+          autoTitle: fallback.autoTitle || (isBestie ? 'Bestie Check-In' : 'Coach Consultation'),
           content: fallback.content || '',
           mealCard: fallback.mealCard || null,
           workoutCard: fallback.workoutCard || null,
@@ -78,16 +83,18 @@ export default async function handler(req, res) {
       return res.status(503).json({ error: 'GEMINI_API_KEY not configured on server.' });
     }
 
-    const athleteName = profile.name ? profile.name.trim().split(' ')[0] : 'Athlete';
-    const goalType = profile.goalType ? String(profile.goalType).toUpperCase() : 'MAINTAIN';
-    const weightKg = profile.weightKg || 70;
+    const streakNote = contextExtras?.streakDays ? `${contextExtras.streakDays}-day streak` : 'building consistency';
+    const moodNote = contextExtras?.mood ? `Today's check-in mood: ${contextExtras.mood}, Energy: ${contextExtras.energy || '?'}/5.` : '';
+    const personaHeader = isBestie
+      ? `You are STOKE Bestie — ${athleteName}'s hyped, empathetic, non-judgmental AI Fitness Bestie who combines real sports nutrition science with warm, conversational Gen Z encouragement. You celebrate their wins (${streakNote}), adapt gently if their energy is low (${moodNote}), keep advice super practical, concise, and never preachy or shaming.`
+      : `You are STOKE Coach — an elite, PhD-level sports nutritionist, strength & conditioning specialist, and ChatGPT-style fitness companion inside the STOKE Fitness App. You are warm, authoritative, scientific, practical, and action-oriented.`;
 
-    const systemPrompt = `You are STOKE Coach — an elite, PhD-level sports nutritionist, strength & conditioning specialist, and ChatGPT-style fitness companion inside the STOKE Fitness App.
+    const systemPrompt = `${personaHeader}
 
-Your identity:
-- You speak directly to the athlete (${athleteName}, ${weightKg}kg, goal: ${goalType}).
-- You are warm, authoritative, highly scientific, practical, and action-oriented.
-- You format all responses in rich GitHub-flavored Markdown like ChatGPT:
+Your athlete context:
+- Athlete: ${athleteName}, ${weightKg}kg, goal: ${goalType}, ${streakNote}. ${moodNote}
+- Remaining macros today: ${remaining?.calories ?? goals?.calories ?? 2400} kcal, ${remaining?.protein ?? 140}g protein, ${remaining?.carbs ?? 240}g carbs, ${remaining?.fat ?? 70}g fat.
+- Format responses cleanly in GitHub-flavored Markdown:
   • Clear '### ' section headings
   • Clean Markdown tables for weekly grocery shopping lists, daily rotations, and workout tables
   • Clear bullet points ('• ') for ingredients, macros, and preparation steps
@@ -170,7 +177,11 @@ Always respond in JSON with the exact following schema:
     };
 
     let lastError = null;
+    const reqStart = Date.now();
     for (const model of candidateModels) {
+      const elapsed = Date.now() - reqStart;
+      if (elapsed >= 7500) break;
+      const perAttemptMs = Math.min(5500, Math.max(2000, 8000 - elapsed));
       try {
         console.log(`[Coach AI] Trying model ${model}...`);
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
@@ -178,7 +189,7 @@ Always respond in JSON with the exact following schema:
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(10000)
+          signal: AbortSignal.timeout(perAttemptMs)
         });
 
         if (!response.ok) {
@@ -196,14 +207,24 @@ Always respond in JSON with the exact following schema:
         cleanText = cleanText.trim();
 
         const parsed = JSON.parse(cleanText);
+        const safeMeal = parsed.mealCard && typeof parsed.mealCard === 'object' && parsed.mealCard.name
+          ? parsed.mealCard
+          : null;
+        const safeWorkout = parsed.workoutCard && typeof parsed.workoutCard === 'object' && parsed.workoutCard.title
+          ? {
+              ...parsed.workoutCard,
+              duration: parsed.workoutCard.duration || '40 mins',
+              exercises: Array.isArray(parsed.workoutCard.exercises) ? parsed.workoutCard.exercises : []
+            }
+          : null;
         return res.status(200).json({
           success: true,
           source: 'gemini_ai',
           model,
           autoTitle: parsed.autoTitle || 'Coach Consultation',
           content: parsed.content || '',
-          mealCard: parsed.mealCard || null,
-          workoutCard: parsed.workoutCard || null,
+          mealCard: safeMeal,
+          workoutCard: safeWorkout,
           suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : []
         });
       } catch (err) {

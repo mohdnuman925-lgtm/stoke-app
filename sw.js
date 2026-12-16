@@ -1,9 +1,14 @@
-// STOKE Service Worker (v1.3.5) - High performance offline shell cache with 95% transparent nav bar
-const CACHE_NAME = 'stoke-shell-v53';
+// STOKE Service Worker (v1.3.6) - High performance offline shell cache with Gen Z modular progression
+const CACHE_NAME = 'stoke-shell-v54';
 const CORE_ASSETS = [
   './',
   './index.html',
   './aurora_bg.js?v=5',
+  './progression_engine.js?v=1',
+  './avatar_checkin.js?v=1',
+  './social_squad.js?v=1',
+  './coach_bestie.js?v=1',
+  './weekly_wrapped.js?v=1',
   './react.min.js',
   './react-dom.min.js',
   './babel.min.js',

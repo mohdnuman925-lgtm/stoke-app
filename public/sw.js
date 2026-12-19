@@ -1,12 +1,14 @@
-// STOKE Service Worker (v1.4.0) - Height & Weight Proportioned Cartoon Avatar
-const CACHE_NAME = 'stoke-shell-v58';
+// STOKE Service Worker (v1.4.1) - Dynamic 3D Anatomical Body Morph-Target Avatar
+const CACHE_NAME = 'stoke-shell-v59';
 const CORE_ASSETS = [
   './',
   './index.html',
+  './three.min.js',
   './aurora_bg.js?v=5',
   './progression_engine.js?v=1',
+  './body3d_engine.js?v=1',
   './face_avatar_engine.js?v=3',
-  './avatar_checkin.js?v=5',
+  './avatar_checkin.js?v=6',
   './social_squad.js?v=1',
   './coach_bestie.js?v=1',
   './weekly_wrapped.js?v=2',

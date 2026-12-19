@@ -1,12 +1,12 @@
 // STOKE Service Worker (v1.4.1) - Dynamic 3D Anatomical Body Morph-Target Avatar
-const CACHE_NAME = 'stoke-shell-v63';
+const CACHE_NAME = 'stoke-shell-v64';
 const CORE_ASSETS = [
   './',
   './index.html',
   './aurora_bg.js?v=5',
   './progression_engine.js?v=1',
   './social_squad.js?v=2',
-  './coach_bestie.js?v=1',
+  './coach_bestie.js?v=2',
   './weekly_wrapped.js?v=3',
   './react.min.js',
   './react-dom.min.js',

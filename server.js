@@ -353,13 +353,18 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // 2. Strict Security Filter: Block sensitive extensions, scripts, and internal files
+    // 2. Strict Security Filter: Block sensitive extensions, backend code, and dev/test scripts
     const ext = path.extname(relPath).toLowerCase();
     const isManifest = relPath.toLowerCase() === 'manifest.json';
     const isAllowedExt = ALLOWED_STATIC_EXTS.has(ext) || isManifest;
 
-    if (!isAllowedExt && ext !== '') {
-      // Reject blocked file extensions (.ps1, .sql, .exe, .cs, .mjs, .log, .txt, etc.)
+    // Only allow static .js/.mjs files that exist in public/ (blocks server.js, api/*, lib/*, test/patch scripts)
+    const normalizedRel = relPath.replace(/\\/g, '/');
+    const isScriptFile = ext === '.js' || ext === '.mjs';
+    const isPublicClientScript = !isScriptFile || fs.existsSync(path.join(ROOT, 'public', normalizedRel));
+
+    if ((!isAllowedExt && ext !== '') || !isPublicClientScript) {
+      // Reject blocked file extensions and non-public backend/dev scripts
       res.statusCode = 404;
       res.setHeader('Content-Type', 'text/plain');
       res.end('404 Not Found');

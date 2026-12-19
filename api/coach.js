@@ -28,12 +28,72 @@ if (!process.env.GEMINI_API_KEY) {
   }
 }
 
+const SUPABASE_URL = process.env.SUPABASE_URL || 'https://aydyorwlixmwyavqbiko.supabase.co';
+const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_k0QaXfoF85EeZ_aZTdRMJA_QWrCZwwJ';
+
+const ALLOWED_ORIGINS = [
+  /^https?:\/\/localhost(:\d+)?$/,
+  /^https?:\/\/127\.0\.0\.1(:\d+)?$/,
+  /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/,
+  /^https:\/\/(www\.)?stoke\.bond$/,
+  /^https:\/\/[a-z0-9-]+\.vercel\.app$/
+];
+
+const coachRateLimits = new Map();
+function checkCoachRateLimit(identifier, maxLimit = 15, windowMs = 60000) {
+  const now = Date.now();
+  let record = coachRateLimits.get(identifier);
+  if (!record || now - record.startTime > windowMs) {
+    record = { count: 1, startTime: now };
+    coachRateLimits.set(identifier, record);
+    return { allowed: true, remaining: maxLimit - 1 };
+  }
+  record.count++;
+  if (record.count > maxLimit) {
+    const retryAfterSec = Math.ceil((record.startTime + windowMs - now) / 1000);
+    return { allowed: false, remaining: 0, retryAfter: Math.max(1, retryAfterSec) };
+  }
+  return { allowed: true, remaining: maxLimit - record.count };
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of coachRateLimits.entries()) {
+    if (now - v.startTime > 120000) coachRateLimits.delete(k);
+  }
+}, 300000);
+
+async function verifySupabaseCoachUser(req) {
+  const authHeader = String(req.headers?.authorization || '');
+  if (!authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  if (!token || token === 'local-session-active' || token.length <= 20) return null;
+  try {
+    const resp = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${token}`
+      },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    return data?.id ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 export default async function handler(req, res) {
-  // CORS Headers
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', (req.headers && req.headers.origin) || '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+  const origin = req.headers?.origin || '';
+  if (origin && ALLOWED_ORIGINS.some(r => r.test(origin))) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+  } else if (!origin) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -43,11 +103,34 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method Not Allowed. Use POST.' });
   }
 
+  const user = await verifySupabaseCoachUser(req);
+  if (!user) {
+    return res.status(401).json({
+      success: false,
+      requiresAuth: true,
+      errorCode: 'AUTH_REQUIRED',
+      error: 'Authentication required. Sign in to your STOKE account to use AI Coach.'
+    });
+  }
+
+  const rate = checkCoachRateLimit(`coach_${user.id}`, 15, 60000);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfter));
+    return res.status(429).json({
+      success: false,
+      error: `Too many requests. Please wait ${rate.retryAfter} seconds.`,
+      retryAfter: rate.retryAfter
+    });
+  }
+
   try {
     const { message, history = [], profile = {}, goals = {}, remaining = {}, persona = 'bestie', contextExtras = {} } = req.body || {};
 
     if (!message || typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ error: 'Message query is required.' });
+    }
+    if (message.length > 2500) {
+      return res.status(400).json({ error: 'Message too long (max 2500 characters).' });
     }
 
     const athleteName = profile.name ? profile.name.trim().split(' ')[0] : 'Athlete';

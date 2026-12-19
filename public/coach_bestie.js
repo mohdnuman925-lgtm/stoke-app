@@ -54,18 +54,43 @@
     };
   }
 
+  async function getCoachAccessToken() {
+    try {
+      if (typeof global.dbGetSession === "function") {
+        const session = await global.dbGetSession();
+        if (session && session.access_token && session.access_token !== "local-session-active") {
+          return session.access_token;
+        }
+      }
+      if (typeof global.getSupabaseClient === "function") {
+        const sb = global.getSupabaseClient();
+        if (sb && sb.auth && typeof sb.auth.getSession === "function") {
+          const { data } = await sb.auth.getSession();
+          if (data && data.session && data.session.access_token) {
+            return data.session.access_token;
+          }
+        }
+      }
+    } catch { }
+    return null;
+  }
+
   async function requestCoachReply({ message, history = [], profile = {}, goals = {}, remaining = {}, persona = null, localGenerator = null }) {
     const activePersona = persona || getPersona();
     const ctx = gatherBestieContext();
     const athleteName = profile?.name ? profile.name.trim().split(" ")[0] : "Athlete";
 
-    if (navigator.onLine) {
+    const accessToken = navigator.onLine ? await getCoachAccessToken() : null;
+    if (navigator.onLine && accessToken) {
       try {
         const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
         const timer = controller ? setTimeout(() => controller.abort(), 11000) : null;
         const resp = await fetch("/api/coach", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${accessToken}`
+          },
           body: JSON.stringify({
             message,
             history: (history || []).slice(-6).map((m) => ({ role: m.role, content: m.content || m.fullContent || "" })),

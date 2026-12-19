@@ -118,30 +118,30 @@
     switch (key) {
       case "slim": // ~50 kg slender
         return {
-          neckR: 0.132,
-          shoulderW: 0.43,
+          neckR: 0.128,
+          shoulderW: 0.45,
           chestW: 0.37,
           chestDepthF: 0.22,
-          pecRelief: 0.025,
-          waistW: 0.26,
-          hipW: 0.30,
+          pecRelief: 0.032,
+          waistW: 0.25,
+          hipW: 0.29,
           stomachF: 0.15,
           bellyBulge: 0.0,
           flankAdd: -0.02,
-          abRelief: 0.018,
+          abRelief: 0.024,
           backDepth: 0.21,
-          armScale: 0.72,
-          armSpread: 0.16,
-          shoulderX: 0.42,
+          armScale: 0.76,
+          armSpread: 0.28,
+          shoulderX: 0.43,
           femaleMix: 0
         };
       case "bulky": // ~85 kg slightly bulky broad
         return {
-          neckR: 0.195,
-          shoulderW: 0.59,
-          chestW: 0.52,
-          chestDepthF: 0.31,
-          pecRelief: 0.055,
+          neckR: 0.188,
+          shoulderW: 0.61,
+          chestW: 0.53,
+          chestDepthF: 0.32,
+          pecRelief: 0.062,
           waistW: 0.42,
           hipW: 0.43,
           stomachF: 0.27,
@@ -149,18 +149,18 @@
           flankAdd: 0.05,
           abRelief: 0.010,
           backDepth: 0.28,
-          armScale: 1.24,
-          armSpread: 0.25,
-          shoulderX: 0.55,
+          armScale: 1.26,
+          armSpread: 0.38,
+          shoulderX: 0.56,
           femaleMix: 0
         };
       case "heavy": // ~100 kg visibly large heavy body
         return {
-          neckR: 0.225,
-          shoulderW: 0.64,
+          neckR: 0.215,
+          shoulderW: 0.65,
           chestW: 0.58,
           chestDepthF: 0.35,
-          pecRelief: 0.04,
+          pecRelief: 0.045,
           waistW: 0.54,
           hipW: 0.54,
           stomachF: 0.36,
@@ -169,17 +169,17 @@
           abRelief: 0.0,
           backDepth: 0.31,
           armScale: 1.44,
-          armSpread: 0.32,
-          shoulderX: 0.59,
+          armSpread: 0.44,
+          shoulderX: 0.60,
           femaleMix: 0
         };
       case "xlarge": // ~115 kg extra-large heavy body
         return {
-          neckR: 0.252,
-          shoulderW: 0.69,
+          neckR: 0.242,
+          shoulderW: 0.70,
           chestW: 0.65,
           chestDepthF: 0.39,
-          pecRelief: 0.03,
+          pecRelief: 0.032,
           waistW: 0.64,
           hipW: 0.63,
           stomachF: 0.44,
@@ -188,46 +188,46 @@
           abRelief: 0.0,
           backDepth: 0.34,
           armScale: 1.62,
-          armSpread: 0.38,
+          armSpread: 0.48,
           shoulderX: 0.64,
           femaleMix: 0
         };
       case "female": // Base ~70kg female silhouette delta relative to fit male base
         return {
-          neckR: 0.145,
-          shoulderW: 0.45,
+          neckR: 0.138,
+          shoulderW: 0.46,
           chestW: 0.41,
           chestDepthF: 0.26,
           pecRelief: 0.075,
-          waistW: 0.31,
+          waistW: 0.30,
           hipW: 0.42,
-          stomachF: 0.21,
+          stomachF: 0.20,
           bellyBulge: 0.02,
           flankAdd: 0.02,
-          abRelief: 0.012,
+          abRelief: 0.015,
           backDepth: 0.23,
-          armScale: 0.82,
-          armSpread: 0.17,
-          shoulderX: 0.43,
+          armScale: 0.84,
+          armSpread: 0.28,
+          shoulderX: 0.44,
           femaleMix: 1.0
         };
       default: // "fit" ~70 kg balanced muscular athletic male base
         return {
-          neckR: 0.168,
-          shoulderW: 0.53,
-          chestW: 0.46,
-          chestDepthF: 0.27,
-          pecRelief: 0.052,
-          waistW: 0.34,
-          hipW: 0.37,
+          neckR: 0.160,
+          shoulderW: 0.57,
+          chestW: 0.47,
+          chestDepthF: 0.28,
+          pecRelief: 0.068,
+          waistW: 0.33,
+          hipW: 0.36,
           stomachF: 0.20,
           bellyBulge: 0.0,
           flankAdd: 0.0,
-          abRelief: 0.028,
+          abRelief: 0.036,
           backDepth: 0.25,
-          armScale: 1.0,
-          armSpread: 0.20,
-          shoulderX: 0.50,
+          armScale: 1.06,
+          armSpread: 0.34,
+          shoulderX: 0.52,
           femaleMix: 0
         };
     }
@@ -244,8 +244,8 @@
     const isFront = Math.max(0, sinT);
     const isBack = Math.max(0, -sinT);
 
-    // Height y maps from -1.06 (lower abdomen/pelvis) to +1.04 (upper neck inside head base)
-    const y = -1.06 + v * 2.10;
+    // Height y maps from -1.06 (lower abdomen/pelvis) to +0.98 (upper neck inside head base)
+    const y = -1.06 + v * 2.04;
 
     // Lateral width envelope rx(v)
     let rx = p.hipW;
@@ -257,21 +257,21 @@
     } else if (v < 0.74) {
       const k = smoothstep(0.46, 0.74, v);
       rx = p.chestW * (1 - k) + p.shoulderW * k;
-    } else if (v < 0.89) {
-      const k = smoothstep(0.74, 0.89, v);
-      rx = p.shoulderW * (1 - k) + (p.neckR * 1.24) * k;
+    } else if (v < 0.85) {
+      const k = smoothstep(0.74, 0.85, v);
+      rx = p.shoulderW * (1 - k) + (p.neckR * 1.16) * k;
     } else {
-      const k = smoothstep(0.89, 1.0, v);
-      rx = (p.neckR * 1.24) * (1 - k) + (p.neckR * 1.04) * k;
+      const k = smoothstep(0.85, 1.0, v);
+      rx = (p.neckR * 1.16) * (1 - k) + p.neckR * k;
     }
 
     // Soft lateral flank love-handles around lower waist when heavier
     rx += p.flankAdd * gauss(v, 0.24, 0.16);
 
     // Trapezius neck slope fullness
-    if (v >= 0.72 && v <= 0.92) {
-      const trap = gauss(v, 0.82, 0.065) * Math.pow(Math.abs(cosT), 1.35);
-      rx += trap * 0.06 * p.armScale;
+    if (v >= 0.72 && v <= 0.88) {
+      const trap = gauss(v, 0.80, 0.05) * Math.pow(Math.abs(cosT), 1.35);
+      rx += trap * 0.055 * p.armScale;
     }
 
     // Front & Back Z depth envelope
@@ -562,15 +562,15 @@
     const sinP = Math.sin(phi);
     const cosP = Math.cos(phi);
 
-    // Head spans y = +0.90 to +1.52 (centered at y = 1.21)
-    const centerY = 1.21;
-    let rx = (isFemale ? 0.215 : 0.232) * sinP;
-    let ry = 0.305 * cosP;
-    let rz = (isFemale ? 0.255 : 0.268) * sinP;
+    // Head spans y = +0.88 to +1.42 (centered at y = 1.15)
+    const centerY = 1.15;
+    let rx = (isFemale ? 0.195 : 0.215) * sinP;
+    let ry = 0.270 * cosP;
+    let rz = (isFemale ? 0.235 : 0.250) * sinP;
 
     // Taper lower half into sculpted chin & jaw rather than balloon sphere
-    const lowerRatio = smoothstep(0.45, 0.92, v);
-    const jawNarrow = isFemale ? 0.48 : 0.34;
+    const lowerRatio = smoothstep(0.46, 0.92, v);
+    const jawNarrow = isFemale ? 0.42 : 0.28;
     rx *= (1 - lowerRatio * jawNarrow);
     rz *= (1 - lowerRatio * 0.24);
 
@@ -663,14 +663,11 @@
 
   /**
    * Procedural 512x512 studio anatomical texture & bump map synced smoothly to adiposity & gender.
-   * For lean/fit weights: crisp striated coral-terracotta anatomy + pearly-ivory tendons.
-   * For heavy weights (85..115 kg): smoothly softens muscle lines into realistic fuller anatomical body composition.
-   * For females: integrates a clean dark-emerald/mint athletic sports band across upper chest.
    */
   const _texCache = new Map();
   function getBodyTextureSet(THREE, gender, weightKg) {
     const wBucket = Math.round(clamp(weightKg, 40, 125) / 5) * 5;
-    const cacheKey = `${gender}_${wBucket}`;
+    const cacheKey = `body_${gender}_${wBucket}`;
     if (_texCache.has(cacheKey)) return _texCache.get(cacheKey);
 
     const W = 512, H = 512;
@@ -685,53 +682,95 @@
     const bctx = bumpCanvas.getContext("2d");
 
     const adiposity = clamp((wBucket - 68) / 42, 0, 1);
+    const muscleVis = clamp(1 - adiposity * 0.85, 0.08, 1);
 
-    // Base color blends smoothly from rich terracotta anatomical coral (lean/fit) to warm sand-terracotta (heavy/large)
-    const r = Math.round(168 + adiposity * 20);
-    const g = Math.round(68 + adiposity * 44);
-    const b = Math.round(52 + adiposity * 38);
+    // Rich anatomical terracotta coral base (lean/fit) -> warm sand-terracotta (heavy/large)
+    const r = Math.round(174 + adiposity * 22);
+    const g = Math.round(74 + adiposity * 42);
+    const b = Math.round(58 + adiposity * 36);
     ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
     ctx.fillRect(0, 0, W, H);
 
     bctx.fillStyle = "rgb(128, 128, 128)";
     bctx.fillRect(0, 0, W, H);
 
-    // Subtle lateral/back ambient muscle shading gradient so edges wrap smoothly in 3D
+    // Lateral/back depth shading
     const wrapG = ctx.createLinearGradient(0, 0, W, 0);
-    wrapG.addColorStop(0, "rgba(72, 24, 18, 0.20)");
-    wrapG.addColorStop(0.25, "rgba(255, 220, 205, 0.04)");
-    wrapG.addColorStop(0.55, "rgba(72, 24, 18, 0.16)");
-    wrapG.addColorStop(0.75, "rgba(56, 18, 14, 0.22)");
-    wrapG.addColorStop(1, "rgba(72, 24, 18, 0.20)");
+    wrapG.addColorStop(0, "rgba(74, 24, 18, 0.24)");
+    wrapG.addColorStop(0.25, "rgba(255, 224, 210, 0.05)");
+    wrapG.addColorStop(0.55, "rgba(74, 24, 18, 0.18)");
+    wrapG.addColorStop(0.75, "rgba(56, 18, 14, 0.24)");
+    wrapG.addColorStop(1, "rgba(74, 24, 18, 0.24)");
     ctx.fillStyle = wrapG;
     ctx.fillRect(0, 0, W, H);
 
-    // Ivory anatomical fascia/tendon highlights along front centerline (u = 0.25 on cylinder -> theta = PI/2!)
+    // Front center is u = 0.25 -> x = W * 0.25
     const frontX = W * 0.25;
-    const fasciaAlpha = clamp(0.58 * (1 - adiposity * 0.82), 0.06, 0.62);
-    const fiberAlpha = clamp(0.38 * (1 - adiposity * 0.85), 0.03, 0.40);
+    const fasciaAlpha = clamp(0.68 * (1 - adiposity * 0.78), 0.08, 0.70);
+    const fiberAlpha = clamp(0.46 * (1 - adiposity * 0.82), 0.04, 0.48);
 
-    // Diagonal curved pectoral muscle striations radiating from sternum out toward shoulders (zero horizontal rings!)
+    // Neck sternocleidomastoid V-muscles (v = 0.80..1.0 -> y = 0..0.20)
+    for (const side of [-1, 1]) {
+      ctx.strokeStyle = `rgba(110, 36, 26, ${fiberAlpha * 0.85})`;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(frontX + side * 6, H * 0.18);
+      ctx.quadraticCurveTo(frontX + side * 16, H * 0.10, frontX + side * 34, H * 0.01);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(242, 232, 224, ${fasciaAlpha * 0.65})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(frontX + side * 10, H * 0.18);
+      ctx.quadraticCurveTo(frontX + side * 20, H * 0.10, frontX + side * 38, H * 0.01);
+      ctx.stroke();
+    }
+
+    // Clavicle & suprasternal ivory fascia arch
+    const clavG = ctx.createRadialGradient(frontX, H * 0.21, 8, frontX, H * 0.21, 95);
+    clavG.addColorStop(0, `rgba(245, 236, 228, ${fasciaAlpha * 0.9})`);
+    clavG.addColorStop(0.55, `rgba(240, 228, 220, ${fasciaAlpha * 0.35})`);
+    clavG.addColorStop(1, "rgba(240, 228, 220, 0)");
+    ctx.fillStyle = clavG;
+    ctx.fillRect(frontX - 110, H * 0.12, 220, H * 0.16);
+
+    // Sculpted Pectoral muscle plates + inferior shadow line + radiating fibers
     ctx.lineCap = "round";
     bctx.lineCap = "round";
     for (const side of [-1, 1]) {
-      for (let i = 0; i < 14; i++) {
-        const frac = i / 13;
-        const startY = H * (0.28 + frac * 0.17);
-        const endY = H * (0.24 + frac * 0.11);
-        const startX = frontX + side * 8;
-        const endX = frontX + side * (86 + frac * 14);
-        const ctrlX = frontX + side * 48;
-        const ctrlY = startY + 6;
+      // Deep inferior pectoral border shadow
+      ctx.strokeStyle = `rgba(88, 26, 18, ${muscleVis * 0.55})`;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(frontX + side * 10, H * 0.43);
+      ctx.quadraticCurveTo(frontX + side * 56, H * 0.45, frontX + side * 98, H * 0.34);
+      ctx.stroke();
 
-        ctx.strokeStyle = i % 2 === 0 ? `rgba(110, 38, 28, ${fiberAlpha})` : `rgba(235, 206, 194, ${fiberAlpha * 0.55})`;
+      bctx.strokeStyle = `rgba(76, 76, 76, ${muscleVis * 0.7})`;
+      bctx.lineWidth = 5;
+      bctx.beginPath();
+      ctx.moveTo(frontX + side * 10, H * 0.43);
+      ctx.quadraticCurveTo(frontX + side * 56, H * 0.45, frontX + side * 98, H * 0.34);
+      bctx.stroke();
+
+      // Radiating pectoral muscle striations
+      for (let i = 0; i < 16; i++) {
+        const frac = i / 15;
+        const startY = H * (0.26 + frac * 0.17);
+        const endY = H * (0.23 + frac * 0.11);
+        const startX = frontX + side * 10;
+        const endX = frontX + side * (88 + frac * 12);
+        const ctrlX = frontX + side * 52;
+        const ctrlY = startY + 5;
+
+        ctx.strokeStyle = i % 2 === 0 ? `rgba(104, 34, 24, ${fiberAlpha})` : `rgba(238, 210, 198, ${fiberAlpha * 0.6})`;
         ctx.lineWidth = 2.0;
         ctx.beginPath();
         ctx.moveTo(startX, startY);
         ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
         ctx.stroke();
 
-        bctx.strokeStyle = i % 2 === 0 ? `rgba(104, 104, 104, ${fiberAlpha * 1.35})` : `rgba(162, 162, 162, ${fiberAlpha * 1.1})`;
+        bctx.strokeStyle = i % 2 === 0 ? `rgba(102, 102, 102, ${fiberAlpha * 1.4})` : `rgba(164, 164, 164, ${fiberAlpha * 1.15})`;
         bctx.lineWidth = 2.0;
         bctx.beginPath();
         bctx.moveTo(startX, startY);
@@ -740,64 +779,82 @@
       }
     }
 
-    // Diagonal oblique & serratus fibers on sides (v = 0.25..0.55 -> canvas y = 0.45..0.75)
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < 7; i++) {
-        const sy = H * (0.48 + i * 0.042);
-        ctx.strokeStyle = `rgba(105, 36, 26, ${fiberAlpha * 0.72})`;
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(frontX + side * 58, sy + 14);
-        ctx.quadraticCurveTo(frontX + side * 95, sy + 6, frontX + side * 124, sy - 14);
-        ctx.stroke();
+    // Serratus anterior & external oblique diagonal ribs (only visible under 85 kg)
+    if (adiposity < 0.6) {
+      const obAlpha = (1 - adiposity / 0.6) * 0.55;
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 6; i++) {
+          const sy = H * (0.47 + i * 0.044);
+          ctx.strokeStyle = `rgba(96, 30, 22, ${obAlpha * 0.72})`;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(frontX + side * 54, sy + 14);
+          ctx.quadraticCurveTo(frontX + side * 90, sy + 5, frontX + side * 122, sy - 16);
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(242, 228, 220, ${obAlpha * 0.36})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(frontX + side * 54, sy + 11);
+          ctx.quadraticCurveTo(frontX + side * 90, sy + 2, frontX + side * 122, sy - 19);
+          ctx.stroke();
+        }
       }
     }
 
-    // Sternum + Linea Alba highlight
-    const lineaG = ctx.createLinearGradient(frontX - 34, 0, frontX + 34, 0);
-    lineaG.addColorStop(0, "rgba(242, 232, 224, 0)");
-    lineaG.addColorStop(0.5, `rgba(244, 235, 228, ${fasciaAlpha})`);
-    lineaG.addColorStop(1, "rgba(242, 232, 224, 0)");
+    // Sternum + Linea Alba central ivory fascia
+    const lineaG = ctx.createLinearGradient(frontX - 24, 0, frontX + 24, 0);
+    lineaG.addColorStop(0, "rgba(244, 234, 226, 0)");
+    lineaG.addColorStop(0.5, `rgba(245, 236, 228, ${fasciaAlpha * 0.85})`);
+    lineaG.addColorStop(1, "rgba(244, 234, 226, 0)");
     ctx.fillStyle = lineaG;
-    ctx.fillRect(frontX - 34, H * 0.16, 68, H * 0.72);
+    ctx.fillRect(frontX - 24, H * 0.22, 48, H * 0.66);
 
-    // Six-pack vertical + horizontal tendon definition (ONLY crisp under 80 kg!)
+    // Sculpted 6-pack / 8-pack rectus abdominis blocks (crisp under 80 kg, fades cleanly above)
     if (adiposity < 0.55) {
-      const abFade = (1 - adiposity / 0.55) * 0.46;
-      ctx.strokeStyle = `rgba(245, 235, 228, ${abFade})`;
-      ctx.lineWidth = 3.5;
-      [H * 0.55, H * 0.64, H * 0.73].forEach((rowY) => {
+      const abFade = (1 - adiposity / 0.55) * 0.62;
+      const rows = [H * 0.48, H * 0.57, H * 0.66, H * 0.75, H * 0.84];
+      for (let rIdx = 0; rIdx < rows.length - 1; rIdx++) {
+        const y0 = rows[rIdx] + 3;
+        const y1 = rows[rIdx + 1] - 3;
+        for (const side of [-1, 1]) {
+          const bx = frontX + side * 24;
+          const bG = ctx.createRadialGradient(bx, (y0 + y1) / 2, 4, bx, (y0 + y1) / 2, 26);
+          bG.addColorStop(0, `rgba(218, 124, 102, ${abFade * 0.55})`);
+          bG.addColorStop(0.7, `rgba(164, 68, 52, ${abFade * 0.25})`);
+          bG.addColorStop(1, `rgba(98, 30, 22, ${abFade * 0.45})`);
+          ctx.fillStyle = bG;
+          ctx.fillRect(side < 0 ? frontX - 44 : frontX + 6, y0, 38, y1 - y0);
+        }
+      }
+      // Ivory tendinous intersections
+      ctx.strokeStyle = `rgba(245, 236, 228, ${abFade * 0.82})`;
+      ctx.lineWidth = 3.2;
+      [H * 0.57, H * 0.66, H * 0.75].forEach((rowY) => {
         ctx.beginPath();
-        ctx.moveTo(frontX - 48, rowY);
-        ctx.quadraticCurveTo(frontX, rowY + 5, frontX + 48, rowY);
+        ctx.moveTo(frontX - 44, rowY);
+        ctx.quadraticCurveTo(frontX, rowY + 4, frontX + 44, rowY);
         ctx.stroke();
 
-        bctx.strokeStyle = `rgba(92, 92, 92, ${abFade * 1.4})`;
+        bctx.strokeStyle = `rgba(82, 82, 82, ${abFade * 1.4})`;
         bctx.lineWidth = 4;
         bctx.beginPath();
-        bctx.moveTo(frontX - 48, rowY);
-        bctx.quadraticCurveTo(frontX, rowY + 5, frontX + 48, rowY);
+        bctx.moveTo(frontX - 44, rowY);
+        bctx.quadraticCurveTo(frontX, rowY + 4, frontX + 44, rowY);
         bctx.stroke();
       });
-      // Outer rectus abdominis border
-      ctx.strokeStyle = `rgba(110, 38, 28, ${abFade * 0.8})`;
+      // Outer linea semilunaris shadow
+      ctx.strokeStyle = `rgba(96, 30, 22, ${abFade * 0.85})`;
       ctx.lineWidth = 3;
       for (const side of [-1, 1]) {
         ctx.beginPath();
-        ctx.moveTo(frontX + side * 46, H * 0.48);
-        ctx.quadraticCurveTo(frontX + side * 50, H * 0.66, frontX + side * 36, H * 0.84);
+        ctx.moveTo(frontX + side * 46, H * 0.47);
+        ctx.quadraticCurveTo(frontX + side * 48, H * 0.66, frontX + side * 36, H * 0.85);
         ctx.stroke();
       }
     }
 
-    // Pectoral / Shoulder tendon arch at v ~ 0.74..0.82 (canvas y = H * (1 - v) = 0.18..0.28)
-    const clavG = ctx.createRadialGradient(frontX, H * 0.22, 12, frontX, H * 0.22, 125);
-    clavG.addColorStop(0, `rgba(244, 236, 228, ${fasciaAlpha * 0.85})`);
-    clavG.addColorStop(1, "rgba(244, 236, 228, 0)");
-    ctx.fillStyle = clavG;
-    ctx.fillRect(0, H * 0.10, W, H * 0.24);
-
-    // Tasteful Stoke Emerald Sports Top Band for Female model (v = 0.48..0.72 -> canvas y = 0.28..0.52)
+    // Tasteful Stoke Emerald Sports Top Band for Female model (only on Torso!)
     if (gender === "female") {
       const bandTop = H * 0.30;
       const bandH = H * 0.22;
@@ -808,7 +865,6 @@
       ctx.fillStyle = spG;
       ctx.fillRect(0, bandTop, W, bandH);
 
-      // Subtle neon mint trim along bottom & top edge of band
       ctx.fillStyle = "#2ED4BF";
       ctx.fillRect(0, bandTop, W, 5);
       ctx.fillRect(0, bandTop + bandH - 5, W, 5);
@@ -826,6 +882,208 @@
     bump.needsUpdate = true;
 
     const out = { diffuse, bump };
+    _texCache.set(cacheKey, out);
+    return out;
+  }
+
+  /**
+   * Dedicated Arm anatomical muscle texture (deltoid striations, bicep/tricep, forearm flexors, wrist fascia)
+   */
+  function getArmTextureSet(THREE, gender, weightKg) {
+    const wBucket = Math.round(clamp(weightKg, 40, 125) / 5) * 5;
+    const cacheKey = `arm_${gender}_${wBucket}`;
+    if (_texCache.has(cacheKey)) return _texCache.get(cacheKey);
+
+    const W = 256, H = 512;
+    const diffCanvas = document.createElement("canvas");
+    diffCanvas.width = W;
+    diffCanvas.height = H;
+    const ctx = diffCanvas.getContext("2d");
+
+    const bumpCanvas = document.createElement("canvas");
+    bumpCanvas.width = W;
+    bumpCanvas.height = H;
+    const bctx = bumpCanvas.getContext("2d");
+
+    const adiposity = clamp((wBucket - 68) / 42, 0, 1);
+    const fiberAlpha = clamp(0.44 * (1 - adiposity * 0.80), 0.04, 0.46);
+
+    const r = Math.round(174 + adiposity * 22);
+    const g = Math.round(74 + adiposity * 42);
+    const b = Math.round(58 + adiposity * 36);
+    ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+    ctx.fillRect(0, 0, W, H);
+    bctx.fillStyle = "rgb(128, 128, 128)";
+    bctx.fillRect(0, 0, W, H);
+
+    // Vertical deltoid, bicep & forearm muscle striations (uv.y = 1-t: top 0..0.25 is deltoid, 0.25..0.52 bicep, 0.52..0.84 forearm, 0.84..1.0 hand)
+    for (let i = 0; i < 18; i++) {
+      const x = (i / 17) * W;
+      ctx.strokeStyle = i % 2 === 0 ? `rgba(104, 34, 24, ${fiberAlpha})` : `rgba(238, 210, 198, ${fiberAlpha * 0.55})`;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(x, H * 0.02);
+      ctx.quadraticCurveTo(x + Math.sin(i) * 8, H * 0.45, x, H * 0.84);
+      ctx.stroke();
+
+      bctx.strokeStyle = i % 2 === 0 ? `rgba(104, 104, 104, ${fiberAlpha * 1.3})` : `rgba(160, 160, 160, ${fiberAlpha})`;
+      bctx.lineWidth = 2.0;
+      bctx.beginPath();
+      bctx.moveTo(x, H * 0.02);
+      bctx.quadraticCurveTo(x + Math.sin(i) * 8, H * 0.45, x, H * 0.84);
+      bctx.stroke();
+    }
+
+    // Deltoid-bicep groove & elbow/wrist ivory tendon fascia
+    [H * 0.22, H * 0.52, H * 0.84].forEach((bandY, idx) => {
+      const gBand = ctx.createLinearGradient(0, bandY - 14, 0, bandY + 14);
+      gBand.addColorStop(0, "rgba(244, 234, 226, 0)");
+      gBand.addColorStop(0.5, idx === 2 ? "rgba(244, 234, 226, 0.65)" : `rgba(100, 32, 22, ${fiberAlpha * 0.85})`);
+      gBand.addColorStop(1, "rgba(244, 234, 226, 0)");
+      ctx.fillStyle = gBand;
+      ctx.fillRect(0, bandY - 14, W, 28);
+    });
+
+    // Ivory hand/wrist wrap at bottom
+    const handG = ctx.createLinearGradient(0, H * 0.84, 0, H);
+    handG.addColorStop(0, "rgba(220, 185, 172, 0.35)");
+    handG.addColorStop(1, "rgba(238, 226, 218, 0.75)");
+    ctx.fillStyle = handG;
+    ctx.fillRect(0, H * 0.84, W, H * 0.16);
+
+    const diffuse = new THREE.CanvasTexture(diffCanvas);
+    diffuse.wrapS = THREE.RepeatWrapping;
+    diffuse.needsUpdate = true;
+
+    const bump = new THREE.CanvasTexture(bumpCanvas);
+    bump.wrapS = THREE.RepeatWrapping;
+    bump.needsUpdate = true;
+
+    const out = { diffuse, bump };
+    _texCache.set(cacheKey, out);
+    return out;
+  }
+
+  /**
+   * Anatomical Head & Face texture matching the Dribbble reference (sculpted facial muscles, brows, eyes, nose, lips)
+   */
+  function getHeadTextureSet(THREE, gender, weightKg) {
+    const wBucket = Math.round(clamp(weightKg, 40, 125) / 10) * 10;
+    const cacheKey = `head_${gender}_${wBucket}`;
+    if (_texCache.has(cacheKey)) return _texCache.get(cacheKey);
+
+    const W = 512, H = 512;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+
+    const adiposity = clamp((wBucket - 68) / 42, 0, 1);
+    const frontX = W * 0.25; // u = 0.25 is +Z face center!
+
+    // Match warm anatomical terracotta-clay head tone from Dribbble reference
+    const r = Math.round(182 + adiposity * 18);
+    const g = Math.round(108 + adiposity * 30);
+    const b = Math.round(92 + adiposity * 28);
+    ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+    ctx.fillRect(0, 0, W, H);
+
+    // Cranium & temple shading
+    const skullG = ctx.createRadialGradient(frontX, H * 0.50, 20, frontX, H * 0.50, 140);
+    skullG.addColorStop(0, "rgba(235, 198, 182, 0.30)");
+    skullG.addColorStop(0.65, "rgba(165, 86, 72, 0.15)");
+    skullG.addColorStop(1, "rgba(95, 36, 28, 0.30)");
+    ctx.fillStyle = skullG;
+    ctx.fillRect(0, 0, W, H);
+
+    // Forehead frontalis & brow ridge muscle fibers (v ~ 0.35..0.46 -> uv.y = 1-v -> canvas y = 0.35..0.46)
+    ctx.strokeStyle = "rgba(110, 40, 30, 0.30)";
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 6; i++) {
+      const yy = H * (0.28 + i * 0.025);
+      ctx.beginPath();
+      ctx.moveTo(frontX - 42, yy);
+      ctx.quadraticCurveTo(frontX, yy - 6, frontX + 42, yy);
+      ctx.stroke();
+    }
+
+    // Eye sockets & sculpted eyelids (y ~ 0.50)
+    for (const side of [-1, 1]) {
+      const ex = frontX + side * 24;
+      const ey = H * 0.50;
+      const sockG = ctx.createRadialGradient(ex, ey, 2, ex, ey, 18);
+      sockG.addColorStop(0, "rgba(82, 28, 22, 0.65)");
+      sockG.addColorStop(0.6, "rgba(128, 52, 42, 0.35)");
+      sockG.addColorStop(1, "rgba(182, 108, 92, 0)");
+      ctx.fillStyle = sockG;
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, 18, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Brow ridge highlight above eye
+      ctx.strokeStyle = "rgba(240, 218, 206, 0.55)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(ex - 15, ey - 11);
+      ctx.quadraticCurveTo(ex, ey - 15, ex + 15, ey - 11);
+      ctx.stroke();
+
+      // Sculpted eyelid crease
+      ctx.strokeStyle = "rgba(65, 22, 18, 0.72)";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(ex - 10, ey + 1);
+      ctx.quadraticCurveTo(ex, ey + 4, ex + 10, ey + 1);
+      ctx.stroke();
+    }
+
+    // Nose bridge highlight & nostrils (y = 0.48..0.64)
+    ctx.strokeStyle = "rgba(242, 224, 214, 0.65)";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(frontX, H * 0.48);
+    ctx.lineTo(frontX, H * 0.63);
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(86, 30, 24, 0.55)";
+    ctx.beginPath();
+    ctx.ellipse(frontX - 6, H * 0.64, 4, 2.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(frontX + 6, H * 0.64, 4, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cheek zygomatic muscle fibers + jawline
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 4; i++) {
+        ctx.strokeStyle = "rgba(122, 46, 36, 0.28)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(frontX + side * 14, H * (0.64 + i * 0.025));
+        ctx.quadraticCurveTo(frontX + side * 34, H * (0.62 + i * 0.02), frontX + side * 52, H * (0.56 + i * 0.02));
+        ctx.stroke();
+      }
+    }
+
+    // Lips / mouth shadow (y = 0.74)
+    ctx.strokeStyle = "rgba(92, 32, 26, 0.68)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(frontX - 15, H * 0.74);
+    ctx.quadraticCurveTo(frontX, H * 0.755, frontX + 15, H * 0.74);
+    ctx.stroke();
+
+    // Chin highlight
+    const chinG = ctx.createRadialGradient(frontX, H * 0.84, 2, frontX, H * 0.84, 18);
+    chinG.addColorStop(0, "rgba(240, 222, 212, 0.50)");
+    chinG.addColorStop(1, "rgba(240, 222, 212, 0)");
+    ctx.fillStyle = chinG;
+    ctx.beginPath();
+    ctx.arc(frontX, H * 0.84, 18, 0, Math.PI * 2);
+    ctx.fill();
+
+    const diffuse = new THREE.CanvasTexture(canvas);
+    diffuse.wrapS = THREE.RepeatWrapping;
+    diffuse.needsUpdate = true;
+    const out = { diffuse };
     _texCache.set(cacheKey, out);
     return out;
   }
@@ -942,28 +1200,40 @@
       scene.add(rootGroup);
 
       const initTex = getBodyTextureSet(THREE, resolvedGender, morphInfo.weightKg);
+      const initArmTex = getArmTextureSet(THREE, resolvedGender, morphInfo.weightKg);
+      const initHeadTex = getHeadTextureSet(THREE, resolvedGender, morphInfo.weightKg);
 
       const bodyMat = new THREE.MeshStandardMaterial({
         map: initTex.diffuse,
         bumpMap: initTex.bump,
-        bumpScale: 0.022,
-        roughness: 0.68,
+        bumpScale: 0.024,
+        roughness: 0.66,
+        metalness: 0.02,
+        morphTargets: true,
+        morphNormals: true
+      });
+
+      const armMat = new THREE.MeshStandardMaterial({
+        map: initArmTex.diffuse,
+        bumpMap: initArmTex.bump,
+        bumpScale: 0.020,
+        roughness: 0.66,
         metalness: 0.02,
         morphTargets: true,
         morphNormals: true
       });
 
       const headMat = new THREE.MeshStandardMaterial({
-        color: 0xe8eef0,
-        roughness: 0.56,
+        map: initHeadTex.diffuse,
+        roughness: 0.60,
         metalness: 0.02,
         morphTargets: true,
         morphNormals: true
       });
 
       const torsoMesh = new THREE.Mesh(createTorsoGeometry(THREE), bodyMat);
-      const armLMesh = new THREE.Mesh(createArmGeometry(THREE, -1), bodyMat);
-      const armRMesh = new THREE.Mesh(createArmGeometry(THREE, +1), bodyMat);
+      const armLMesh = new THREE.Mesh(createArmGeometry(THREE, -1), armMat);
+      const armRMesh = new THREE.Mesh(createArmGeometry(THREE, +1), armMat);
       const headMesh = new THREE.Mesh(createHeadGeometry(THREE), headMat);
 
       rootGroup.add(torsoMesh, armLMesh, armRMesh, headMesh);
@@ -1001,6 +1271,8 @@
       stateRef.current = {
         THREE,
         bodyMat,
+        armMat,
+        headMat,
         meshes,
         rimLight,
         targetInf: morphInfo.influences.slice(),
@@ -1051,6 +1323,7 @@
         window.removeEventListener("pointerup", onUp);
         meshes.forEach((m) => m.geometry?.dispose());
         bodyMat.dispose();
+        armMat.dispose();
         headMat.dispose();
         renderer.dispose();
         stateRef.current = null;
@@ -1064,11 +1337,24 @@
       st.targetInf = morphInfo.influences.slice();
       if (st.lastGender !== morphInfo.gender || Math.abs(st.lastWeight - morphInfo.weightKg) >= 2) {
         const tex = getBodyTextureSet(st.THREE, morphInfo.gender, morphInfo.weightKg);
+        const armTex = getArmTextureSet(st.THREE, morphInfo.gender, morphInfo.weightKg);
+        const headTex = getHeadTextureSet(st.THREE, morphInfo.gender, morphInfo.weightKg);
         st.bodyMat.map = tex.diffuse;
         st.bodyMat.bumpMap = tex.bump;
-        st.bodyMat.bumpScale = clamp(0.018 * (1 - morphInfo.adiposity * 0.72), 0.004, 0.02);
-        st.bodyMat.roughness = clamp(0.54 + morphInfo.adiposity * 0.12, 0.50, 0.68);
+        st.bodyMat.bumpScale = clamp(0.024 * (1 - morphInfo.adiposity * 0.70), 0.005, 0.025);
+        st.bodyMat.roughness = clamp(0.60 + morphInfo.adiposity * 0.12, 0.56, 0.72);
         st.bodyMat.needsUpdate = true;
+
+        if (st.armMat) {
+          st.armMat.map = armTex.diffuse;
+          st.armMat.bumpMap = armTex.bump;
+          st.armMat.needsUpdate = true;
+        }
+        if (st.headMat) {
+          st.headMat.map = headTex.diffuse;
+          st.headMat.needsUpdate = true;
+        }
+
         st.lastGender = morphInfo.gender;
         st.lastWeight = morphInfo.weightKg;
       }

@@ -24,13 +24,6 @@
   }
 
   function renderAvatarBadge(person, size = 36) {
-    if (global.StokeAvatarCheckin?.StokeAvatar) {
-      return React.createElement(global.StokeAvatarCheckin.StokeAvatar, {
-        config: person.avatar_config,
-        name: person.name || "Athlete",
-        size
-      });
-    }
     const ch = (person.name || "A").trim().charAt(0).toUpperCase();
     return React.createElement("div", {
       style: {

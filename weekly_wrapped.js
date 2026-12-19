@@ -128,65 +128,25 @@
     return localSummary;
   }
 
-  function drawWrappedFaceBadge(ctx, cx, cy, r, rawCfg) {
-    const faceEng = global.StokeFaceAvatar;
-    const cfg = global.StokeAvatarCheckin?.normalizeAvatarConfig
-      ? global.StokeAvatarCheckin.normalizeAvatarConfig(rawCfg)
-      : (rawCfg || { gender: "male", skinTone: "golden", hairColor: "espresso", facialHair: "stubble" });
-    const skin = faceEng?.SKIN_TONES?.find((s) => s.id === cfg.skinTone)?.base || "#E6AD7D";
-    const skinShadow = faceEng?.SKIN_TONES?.find((s) => s.id === cfg.skinTone)?.shadow || "#B5784B";
-    const hair = faceEng?.HAIR_COLORS?.find((h) => h.id === cfg.hairColor)?.base || "#3B261B";
-    const pal = global.StokeAvatarCheckin?.BG_PALETTES?.find((p) => p.id === cfg.bg)?.grad || ["#14532D", "#237547"];
-
+  function drawWrappedProfileBadge(ctx, cx, cy, r, athleteName = "Athlete") {
+    const ch = (athleteName || "A").trim().charAt(0).toUpperCase() || "A";
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     const bgG = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-    bgG.addColorStop(0, pal[0]);
-    bgG.addColorStop(1, pal[1]);
+    bgG.addColorStop(0, "#14532D");
+    bgG.addColorStop(1, "#237547");
     ctx.fillStyle = bgG;
     ctx.fill();
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = "#2ED4BF";
     ctx.stroke();
-    ctx.clip();
 
-    // Neck only
-    ctx.fillStyle = skinShadow;
-    ctx.fillRect(cx - r * 0.24, cy + r * 0.42, r * 0.48, r * 0.65);
-
-    // Face head
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + r * 0.04, r * 0.56, r * 0.64, 0, 0, Math.PI * 2);
-    ctx.fillStyle = skin;
-    ctx.fill();
-
-    // Hair top
-    ctx.beginPath();
-    ctx.arc(cx, cy - r * 0.14, r * 0.58, Math.PI * 0.95, Math.PI * 2.05);
-    ctx.fillStyle = hair;
-    ctx.fill();
-
-    // Eyes & Smile
-    ctx.fillStyle = "#1E293B";
-    ctx.beginPath();
-    ctx.arc(cx - r * 0.2, cy - r * 0.02, r * 0.075, 0, Math.PI * 2);
-    ctx.arc(cx + r * 0.2, cy - r * 0.02, r * 0.075, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (cfg.gender === "male" && cfg.facialHair && cfg.facialHair !== "none") {
-      ctx.beginPath();
-      ctx.arc(cx, cy + r * 0.22, r * 0.36, 0.2, Math.PI - 0.2);
-      ctx.strokeStyle = hair;
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-    }
-
-    ctx.beginPath();
-    ctx.arc(cx, cy + r * 0.2, r * 0.2, 0.2, Math.PI - 0.2);
-    ctx.strokeStyle = "#7F2730";
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `900 ${Math.round(r * 0.95)}px 'Space Grotesk', -apple-system, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(ch, cx, cy + 1);
     ctx.restore();
   }
 
@@ -228,8 +188,8 @@
     ctx.font = "700 12.5px 'Space Grotesk', -apple-system, sans-serif";
     ctx.fillText(`WEEKLY WRAPPED · ${formatRangeLabel(stats.start_date, stats.end_date).toUpperCase()}`, W / 2, 78);
 
-    // Face Avatar Portrait Medallion
-    drawWrappedFaceBadge(ctx, W / 2, 118, 25, avatarConfig);
+    // Athlete Profile Medallion
+    drawWrappedProfileBadge(ctx, W / 2, 118, 25, athleteName);
 
     ctx.fillStyle = "#FFFFFF";
     ctx.font = "900 28px 'Space Grotesk', -apple-system, sans-serif";
@@ -423,7 +383,7 @@
 
     React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 16px 10px", zIndex: 20 } },
       React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
-        global.StokeAvatarCheckin?.StokeAvatar && React.createElement(global.StokeAvatarCheckin.StokeAvatar, { config: profile?.avatar_config, name: athleteName, size: 34 }),
+        React.createElement("div", { style: { width: 32, height: 32, borderRadius: "50%", background: "#237547", border: "1.5px solid #2ED4BF", color: "#FFFFFF", fontSize: 14, fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center" } }, (athleteName || "A").trim().charAt(0).toUpperCase()),
         React.createElement("span", { style: { fontSize: 13, fontWeight: 900, color: "#6EE7B7" } }, "STOKE WRAPPED"),
         React.createElement("span", { style: { fontSize: 11, color: "#A7F3D0" } }, formatRangeLabel(weeklyStats.start_date, weeklyStats.end_date))),
       React.createElement("button", { type: "button", onClick: onClose, style: { background: "rgba(255,255,255,0.12)", border: "none", color: "#FFFFFF", width: 30, height: 30, borderRadius: "50%", cursor: "pointer" } }, "✕")),

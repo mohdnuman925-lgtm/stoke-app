@@ -1,18 +1,13 @@
 // STOKE Service Worker (v1.4.1) - Dynamic 3D Anatomical Body Morph-Target Avatar
-const CACHE_NAME = 'stoke-shell-v62';
+const CACHE_NAME = 'stoke-shell-v63';
 const CORE_ASSETS = [
   './',
   './index.html',
-  './three.min.js',
   './aurora_bg.js?v=5',
   './progression_engine.js?v=1',
-  './body3d_engine.js?v=3',
-  './athlete_body_avatar.png?v=1',
-  './face_avatar_engine.js?v=3',
-  './avatar_checkin.js?v=6',
-  './social_squad.js?v=1',
+  './social_squad.js?v=2',
   './coach_bestie.js?v=1',
-  './weekly_wrapped.js?v=2',
+  './weekly_wrapped.js?v=3',
   './react.min.js',
   './react-dom.min.js',
   './babel.min.js',
@@ -64,8 +59,10 @@ self.addEventListener('fetch', (event) => {
   // Network-first for HTML navigation and local app scripts so updates appear immediately
   const isLocalAppScript = url.origin === self.location.origin && (
     url.pathname.endsWith('/aurora_bg.js') ||
-    url.pathname.endsWith('/body3d_engine.js') ||
-    url.pathname.endsWith('/avatar_checkin.js') ||
+    url.pathname.endsWith('/progression_engine.js') ||
+    url.pathname.endsWith('/social_squad.js') ||
+    url.pathname.endsWith('/coach_bestie.js') ||
+    url.pathname.endsWith('/weekly_wrapped.js') ||
     url.pathname.endsWith('/payment_client.js') ||
     url.pathname.endsWith('/payment_ui.js') ||
     url.pathname.endsWith('/supabase_client.js')

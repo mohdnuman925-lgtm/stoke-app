@@ -1,12 +1,12 @@
 // STOKE Service Worker (v1.4.1) - Dynamic 3D Anatomical Body Morph-Target Avatar
-const CACHE_NAME = 'stoke-shell-v60';
+const CACHE_NAME = 'stoke-shell-v61';
 const CORE_ASSETS = [
   './',
   './index.html',
   './three.min.js',
   './aurora_bg.js?v=5',
   './progression_engine.js?v=1',
-  './body3d_engine.js?v=1',
+  './body3d_engine.js?v=2',
   './face_avatar_engine.js?v=3',
   './avatar_checkin.js?v=6',
   './social_squad.js?v=1',
@@ -63,6 +63,8 @@ self.addEventListener('fetch', (event) => {
   // Network-first for HTML navigation and local app scripts so updates appear immediately
   const isLocalAppScript = url.origin === self.location.origin && (
     url.pathname.endsWith('/aurora_bg.js') ||
+    url.pathname.endsWith('/body3d_engine.js') ||
+    url.pathname.endsWith('/avatar_checkin.js') ||
     url.pathname.endsWith('/payment_client.js') ||
     url.pathname.endsWith('/payment_ui.js') ||
     url.pathname.endsWith('/supabase_client.js')

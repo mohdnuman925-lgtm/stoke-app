@@ -1,7 +1,8 @@
-// Vercel / Node.js Serverless Function: Multi-Model Vision AI Status & Live Diagnostic Check
+// Vercel / Node.js Serverless Function: Hardened Vision AI Status & Admin-Gated Diagnostic Check
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,14 +19,128 @@ if (!process.env.GEMINI_API_KEY && !process.env.ANTHROPIC_API_KEY && !process.en
   }
 }
 
+const SUPABASE_URL = process.env.SUPABASE_URL || 'https://aydyorwlixmwyavqbiko.supabase.co';
+const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_k0QaXfoF85EeZ_aZTdRMJA_QWrCZwwJ';
+
+const ALLOWED_ORIGINS = [
+  /^https?:\/\/localhost(:\d+)?$/,
+  /^https?:\/\/127\.0\.0\.1(:\d+)?$/,
+  /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/,
+  /^https:\/\/(www\.)?stoke\.bond$/,
+  /^https:\/\/[a-z0-9-]+\.vercel\.app$/
+];
+
+const diagRateLimits = new Map();
+function checkDiagRateLimit(key, maxRequests = 5, windowMs = 60000) {
+  const now = Date.now();
+  let rec = diagRateLimits.get(key);
+  if (!rec || now - rec.startTime > windowMs) {
+    rec = { count: 1, startTime: now };
+    diagRateLimits.set(key, rec);
+    return { allowed: true, remaining: maxRequests - 1 };
+  }
+  rec.count++;
+  if (rec.count > maxRequests) {
+    return { allowed: false, remaining: 0, retryAfter: Math.max(1, Math.ceil((rec.startTime + windowMs - now) / 1000)) };
+  }
+  return { allowed: true, remaining: maxRequests - rec.count };
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of diagRateLimits.entries()) {
+    if (now - v.startTime > 120000) diagRateLimits.delete(k);
+  }
+}, 300000);
+
+function timingSafeMatch(expected, actual) {
+  if (!expected || !actual || typeof expected !== 'string' || typeof actual !== 'string') return false;
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(actual, 'utf8');
+  if (a.length !== b.length || a.length === 0) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+async function verifyAdminAccess(req) {
+  const diagSecret = (process.env.VISION_DIAG_SECRET || '').trim();
+  const headerSecret = String(req.headers?.['x-vision-diag-secret'] || '').trim();
+  if (diagSecret && headerSecret && timingSafeMatch(diagSecret, headerSecret)) {
+    return { ok: true, id: 'diag_secret_admin', via: 'secret' };
+  }
+
+  const authHeader = String(req.headers?.authorization || '');
+  if (!authHeader.startsWith('Bearer ')) {
+    return { ok: false, status: 401, errorCode: 'AUTH_REQUIRED', error: 'Authentication required for diagnostic checks.' };
+  }
+  const token = authHeader.slice(7).trim();
+  if (!token || token === 'local-session-active' || token.length <= 20) {
+    return { ok: false, status: 401, errorCode: 'AUTH_REQUIRED', error: 'Valid bearer session required.' };
+  }
+
+  try {
+    const resp = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${token}`
+      },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!resp.ok) {
+      return { ok: false, status: 401, errorCode: 'AUTH_INVALID', error: 'Invalid or expired authentication token.' };
+    }
+    const user = await resp.json();
+    if (!user?.id) {
+      return { ok: false, status: 401, errorCode: 'AUTH_INVALID', error: 'Unable to verify user identity.' };
+    }
+
+    const adminEmails = String(process.env.ADMIN_EMAILS || process.env.VISION_ADMIN_EMAILS || '')
+      .split(',')
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean);
+    const adminIds = String(process.env.ADMIN_USER_IDS || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+
+    const roleClaim = String(user?.app_metadata?.role || user?.role || '').toLowerCase();
+    const isAdminFlag = Boolean(user?.app_metadata?.is_admin === true || roleClaim === 'admin' || roleClaim === 'service_role');
+    const matchesEmail = Boolean(user.email && adminEmails.includes(String(user.email).toLowerCase()));
+    const matchesId = Boolean(adminIds.includes(String(user.id)));
+
+    if (!isAdminFlag && !matchesEmail && !matchesId) {
+      return {
+        ok: false,
+        status: 403,
+        errorCode: 'ADMIN_REQUIRED',
+        error: 'Admin privileges required to execute live AI diagnostic tests.'
+      };
+    }
+    return { ok: true, id: user.id, via: 'supabase_admin' };
+  } catch {
+    return { ok: false, status: 401, errorCode: 'AUTH_VERIFY_FAILED', error: 'Could not verify authentication token.' };
+  }
+}
+
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  const origin = req.headers?.origin || '';
+  if (origin && ALLOWED_ORIGINS.some(r => r.test(origin))) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+  } else if (!origin) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Vision-Diag-Secret');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
+
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return res.status(405).json({ error: 'Method Not Allowed. Use GET.' });
+  }
+
+  const clientIp = req.socket?.remoteAddress || req.headers?.['x-forwarded-for'] || '127.0.0.1';
 
   const rawSingleKey = (
     process.env.BEDROCK_API_KEY ||
@@ -46,21 +161,52 @@ export default async function handler(req, res) {
   const isAnthropicDirectKey = Boolean(rawSingleKey && (rawSingleKey.startsWith('sk-ant-') || process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY) && !isBedrockBearerKey);
   const hasBedrockSigV4 = Boolean(awsAccessKey && awsSecretKey && awsAccessKey.length > 8 && awsSecretKey.length > 15);
   const hasGemini = Boolean(geminiKey && geminiKey.length > 10 && !geminiKey.includes('your_gemini_api_key'));
-
-  let activeProvider = 'None configured';
-  if (hasGemini) activeProvider = 'Google Gemini (API Key)';
-  else if (isAnthropicDirectKey) activeProvider = 'Anthropic Claude (API Key)';
-  else if (isBedrockBearerKey) activeProvider = 'AWS Bedrock API Key (Bearer)';
-  else if (hasBedrockSigV4) activeProvider = `AWS Bedrock IAM SigV4 (${awsRegion})`;
-  else if (rawSingleKey) activeProvider = 'Custom Vision Key';
-
   const hasApiKey = Boolean(isBedrockBearerKey || isAnthropicDirectKey || hasBedrockSigV4 || hasGemini);
 
-  // Diagnostic Test Execution if requested via ?test=1 or ?diagnose=1
-  const testRequested = req.url && (req.url.includes('test=') || req.url.includes('diagnose='));
-  let diagnosticResult = null;
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(req.url || '/api/vision/status', 'http://localhost');
+  } catch {
+    parsedUrl = { searchParams: new URLSearchParams() };
+  }
+  const testRequested = parsedUrl.searchParams.has('test') || parsedUrl.searchParams.has('diagnose');
 
-  if (testRequested && hasApiKey) {
+  // Public status check: minimal health signal ONLY (never triggers AI calls, never leaks key prefixes or provider map)
+  if (!testRequested) {
+    const pubRate = checkDiagRateLimit(`status_${clientIp}`, 30, 60000);
+    if (!pubRate.allowed) {
+      res.setHeader('Retry-After', String(pubRate.retryAfter));
+      return res.status(429).json({ status: 'rate_limited', error: 'Too many status checks.' });
+    }
+    return res.status(200).json({
+      status: 'ok',
+      ready: hasApiKey,
+      service: 'STOKE Vision AI Gateway',
+      timestamp: new Date().toISOString()
+    });
+  }
+
+  // Diagnostic mode (?test=1 or ?diagnose=1): Strictly requires verified admin authentication + tight rate limit
+  const adminCheck = await verifyAdminAccess(req);
+  if (!adminCheck.ok) {
+    return res.status(adminCheck.status).json({
+      status: 'unauthorized',
+      errorCode: adminCheck.errorCode,
+      error: adminCheck.error
+    });
+  }
+
+  const diagRate = checkDiagRateLimit(`diag_${adminCheck.id}_${clientIp}`, 5, 60000);
+  if (!diagRate.allowed) {
+    res.setHeader('Retry-After', String(diagRate.retryAfter));
+    return res.status(429).json({
+      status: 'rate_limited',
+      error: `Diagnostic rate limit exceeded. Retry in ${diagRate.retryAfter}s.`
+    });
+  }
+
+  let diagnosticResult = null;
+  if (hasApiKey) {
     diagnosticResult = { attempts: [] };
 
     if (hasGemini) {
@@ -76,22 +222,18 @@ export default async function handler(req, res) {
             }),
             signal: AbortSignal.timeout(5000)
           });
-          const text = await resp.text();
-          let parsed = null;
-          try { parsed = JSON.parse(text); } catch {}
           diagnosticResult.attempts.push({
             provider: 'gemini',
             model: gm,
             status: resp.status,
-            ok: resp.ok,
-            error: resp.ok ? null : (parsed?.error?.message || text.substring(0, 150))
+            ok: resp.ok
           });
           if (resp.ok) {
             diagnosticResult.successfulCall = { provider: 'gemini', model: gm };
             break;
           }
         } catch (err) {
-          diagnosticResult.attempts.push({ provider: 'gemini', model: gm, ok: false, error: err.message });
+          diagnosticResult.attempts.push({ provider: 'gemini', model: gm, ok: false, error: 'Request failed' });
         }
       }
     }
@@ -100,8 +242,7 @@ export default async function handler(req, res) {
       const testRegions = Array.from(new Set([awsRegion, 'us-east-1']));
       const testModels = [
         'us.anthropic.claude-haiku-4-5-20251001-v1:0',
-        'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
-        'us.anthropic.claude-3-7-sonnet-20250219-v1:0'
+        'us.anthropic.claude-sonnet-4-5-20250929-v1:0'
       ];
 
       for (const r of testRegions) {
@@ -124,31 +265,19 @@ export default async function handler(req, res) {
               signal: AbortSignal.timeout(4500)
             });
 
-            const text = await resp.text();
-            let parsed = null;
-            try { parsed = JSON.parse(text); } catch {}
-
             diagnosticResult.attempts.push({
               provider: 'bedrock',
-              region: r,
               model: m,
               status: resp.status,
-              ok: resp.ok,
-              error: resp.ok ? null : (parsed?.message || text.substring(0, 150))
+              ok: resp.ok
             });
 
             if (resp.ok) {
-              diagnosticResult.successfulCall = { provider: 'bedrock', region: r, model: m };
+              diagnosticResult.successfulCall = { provider: 'bedrock', model: m };
               break;
             }
-          } catch (err) {
-            diagnosticResult.attempts.push({
-              provider: 'bedrock',
-              region: r,
-              model: m,
-              ok: false,
-              error: err.message
-            });
+          } catch {
+            diagnosticResult.attempts.push({ provider: 'bedrock', model: m, ok: false, error: 'Request failed' });
           }
         }
         if (diagnosticResult.successfulCall) break;
@@ -158,26 +287,9 @@ export default async function handler(req, res) {
 
   return res.status(200).json({
     status: 'ok',
-    hasApiKey,
-    activeProvider,
-    providersConfigured: {
-      gemini: hasGemini,
-      anthropic: isAnthropicDirectKey,
-      bedrockBearer: isBedrockBearerKey,
-      bedrockIam: hasBedrockSigV4
-    },
-    keyConfigured: hasApiKey ? 'Active' : 'Missing',
-    configuredRegion: awsRegion,
-    keyPrefix: geminiKey ? `${geminiKey.substring(0, 5)}...` : (rawSingleKey ? `${rawSingleKey.substring(0, 5)}...` : (awsAccessKey ? `${awsAccessKey.substring(0, 5)}...` : 'none')),
+    ready: hasApiKey,
     diagnosticResult,
-    supportedModels: [
-      'gemini-3.5-flash',
-      'gemini-3.5-flash-lite',
-      'gemini-flash-latest',
-      'claude-sonnet-4-5',
-      'claude-haiku-4-5'
-    ],
-    service: 'STOKE Universal Vision AI Gateway',
+    service: 'STOKE Vision AI Gateway',
     timestamp: new Date().toISOString()
   });
 }

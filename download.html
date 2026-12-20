@@ -228,15 +228,6 @@
     <a href="/" class="footer-link">&larr; Open Web Version</a>
   </div>
 
-  <script>
-    // Auto-trigger download if accessed directly
-    window.addEventListener('DOMContentLoaded', function () {
-      var params = new URLSearchParams(window.location.search);
-      if (params.get('auto') === '1') {
-        var a = document.getElementById('main-dl');
-        if (a) a.click();
-      }
-    });
-  </script>
+  <script src="/download_boot.js?v=1"></script>
 </body>
 </html>

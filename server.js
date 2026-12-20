@@ -55,6 +55,7 @@ import coachHandler from './api/coach.js';
 import nutritionHandler from './api/nutrition.js';
 import paymentsHandler from './api/payments.js';
 import paymentsWebhookHandler from './api/payments-webhook.js';
+import logHandler from './api/log.js';
 
 const paymentMode = String(process.env.PAYMENT_MODE || 'test').toLowerCase();
 const rzKey = String(process.env.RAZORPAY_KEY_ID || '').trim();
@@ -139,21 +140,25 @@ const server = http.createServer(async (req, res) => {
     }
 
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, HEAD');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Razorpay-Signature, X-Idempotency-Key');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Razorpay-Signature, X-Idempotency-Key, X-Vision-Diag-Secret');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('X-XSS-Protection', '1; mode=block');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=(), vibration=(self)');
-    res.setHeader('Content-Security-Policy', "default-src 'self' 'unsafe-inline' 'unsafe-eval' https: data: blob:;");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://checkout.razorpay.com; style-src 'self' 'unsafe-inline' https:; img-src 'self' https: data: blob:; font-src 'self' https: data:; connect-src 'self' https: wss:; frame-src https://api.razorpay.com https://checkout.razorpay.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none';");
+
+    const rawUrl = req.url.split('?')[0];
 
     if (req.method === 'OPTIONS') {
+      if (rawUrl === '/api/log' || rawUrl === '/api/log.js') {
+        createServerlessAdapter(req, res);
+        return logHandler(req, res);
+      }
       res.statusCode = 200;
       res.end();
       return;
     }
-
-    const rawUrl = req.url.split('?')[0];
 
     // -----------------------------------------------------------------------
     // ROUTE: /api/vision/status
@@ -297,17 +302,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     // -----------------------------------------------------------------------
-    // ROUTE: /api/log (Hardened Error Logging Endpoint)
+    // ROUTE: /api/log (Hardened Error Logging Endpoint -> api/log.js)
     // -----------------------------------------------------------------------
-    if (rawUrl === '/api/log') {
-      const rate = checkRateLimit(`log_${clientIp}`, 10, 60000);
-      if (!rate.allowed) {
-        res.statusCode = 429;
-        res.setHeader('Retry-After', rate.retryAfter);
-        res.end('Rate limit exceeded');
-        return;
-      }
-
+    if (rawUrl === '/api/log' || rawUrl === '/api/log.js') {
+      createServerlessAdapter(req, res);
       let logData = '';
       let tooLarge = false;
 
@@ -323,16 +321,21 @@ const server = http.createServer(async (req, res) => {
         }
       });
 
-      req.on('end', () => {
+      req.on('end', async () => {
         if (tooLarge) return;
-        try {
-          // Sanitize log entry (single-line, truncated, strip non-printable chars)
-          const sanitized = logData.replace(/[\r\n\x00-\x1F]/g, ' ').slice(0, 500);
-          const timestamp = new Date().toISOString();
-          fs.appendFileSync(path.join(ROOT, 'browser_errors.txt'), `[${timestamp}] ${sanitized}\n`);
-        } catch {}
-        res.statusCode = 200;
-        res.end();
+        const ct = String(req.headers['content-type'] || '').toLowerCase();
+        if (!logData.trim()) {
+          req.body = undefined;
+        } else if (ct.includes('application/json') || !ct) {
+          try {
+            req.body = JSON.parse(logData);
+          } catch {
+            req.body = ct.includes('application/json') ? undefined : logData;
+          }
+        } else {
+          req.body = logData;
+        }
+        await logHandler(req, res);
       });
       return;
     }

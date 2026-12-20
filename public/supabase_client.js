@@ -2033,6 +2033,80 @@ function mapMealRecord(m) {
   };
 }
 
+const _signedMealPhotoCache = new Map();
+
+function extractMealPhotoStoragePath(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  let cleanPath = null;
+  if (trimmed.startsWith("storage://meal-photos/")) {
+    cleanPath = trimmed.slice("storage://meal-photos/".length).split(/[?#]/)[0];
+  } else {
+    const pubMatch = trimmed.match(/\/storage\/v1\/object\/(?:public|authenticated|sign)\/meal-photos\/([^?#]+)/i);
+    if (pubMatch && pubMatch[1]) {
+      try { cleanPath = decodeURIComponent(pubMatch[1]); } catch { return null; }
+    }
+  }
+  if (!cleanPath) return null;
+  const segments = cleanPath.split("/").filter(Boolean);
+  if (segments.length < 2 || segments.some(s => s === "." || s === ".." || s.includes("\\"))) return null;
+  return segments.join("/");
+}
+
+async function resolveMealPhotoUrl(rawUrl, currentUserId = null) {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  const path = extractMealPhotoStoragePath(rawUrl);
+  if (!path) {
+    return rawUrl.includes("meal-photos") ? null : rawUrl;
+  }
+
+  const ownerFolder = path.split("/")[0];
+  const uid = currentUserId || dbGetCurrentUserId();
+  if (uid && ownerFolder && ownerFolder !== String(uid)) {
+    return null;
+  }
+
+  const cached = _signedMealPhotoCache.get(path);
+  if (cached && cached.expiresAt > Date.now() + 60000) {
+    return cached.signedUrl;
+  }
+
+  const sb = getSupabaseClient();
+  if (sb && navigator.onLine && sb.storage) {
+    try {
+      const { data, error } = await sb.storage.from("meal-photos").createSignedUrl(path, 3600);
+      if (!error && data?.signedUrl) {
+        _signedMealPhotoCache.set(path, { signedUrl: data.signedUrl, expiresAt: Date.now() + 3600 * 1000 });
+        return data.signedUrl;
+      }
+    } catch { }
+  }
+  return rawUrl.startsWith("storage://") ? null : rawUrl;
+}
+
+async function hydrateMealPhotoUrls(records, userId = null) {
+  if (!Array.isArray(records) || records.length === 0) return records || [];
+  const uid = userId || dbGetCurrentUserId();
+  return await Promise.all(records.map(async (rec) => {
+    if (!rec) return rec;
+    const raw = rec.image_url || rec.imageUrl;
+    const storagePath = extractMealPhotoStoragePath(raw);
+    if (!storagePath) {
+      if (typeof raw === "string" && raw.includes("meal-photos")) {
+        return { ...rec, storage_path: null, image_url: "", imageUrl: "" };
+      }
+      return rec;
+    }
+    const signed = await resolveMealPhotoUrl(raw, uid);
+    return {
+      ...rec,
+      storage_path: storagePath,
+      image_url: signed || "",
+      imageUrl: signed || ""
+    };
+  }));
+}
+
 async function dbGetMealsByDate(userId, dateStr) {
   const actualId = userId || dbGetCurrentUserId();
   if (!actualId) return [];
@@ -2052,7 +2126,7 @@ async function dbGetMealsByDate(userId, dateStr) {
           .eq("meal_date", targetDate)
           .order("created_at", { ascending: true });
         if (!error && Array.isArray(data)) {
-          const mapped = data.map(mapMealRecord);
+          const mapped = await hydrateMealPhotoUrls(data.map(mapMealRecord), actualId);
           // Preserve any local un-synced meals (offline queue resilience)
           const allMeals = readDbTable(DB_KEYS.MEALS, []);
           const pendingOfflineMeals = allMeals.filter(
@@ -2099,7 +2173,7 @@ async function dbGetMealHistory(userId, { limit = 30, offset = 0, startDate = nu
         .order("created_at", { ascending: false })
         .range(safeOffset, safeOffset + safeLimit - 1);
       if (!error && Array.isArray(data)) {
-        const mapped = data.map(mapMealRecord);
+        const mapped = await hydrateMealPhotoUrls(data.map(mapMealRecord), actualId);
         const allMeals = readDbTable(DB_KEYS.MEALS, []);
         const pendingOfflineMeals = allMeals.filter(
           (m) => m.user_id === actualId && !data.some(d => (d.id === m.id || d.id === m.dbId))
@@ -2145,6 +2219,10 @@ async function dbAddMeal(userId, mealItem, slotKey = "lunch", dateStr = null) {
   const grams = Math.round(Number(mealItem.grams || mealItem.quantity) || 100);
 
   let finalImageUrl = mealItem.image_url || mealItem.imageUrl || null;
+  const existingPath = extractMealPhotoStoragePath(finalImageUrl);
+  if (existingPath) {
+    finalImageUrl = `storage://meal-photos/${existingPath}`;
+  }
   const sb = getSupabaseClient();
   if (finalImageUrl && typeof finalImageUrl === "string" && finalImageUrl.startsWith("data:image/") && sb && navigator.onLine) {
     try {
@@ -2157,8 +2235,8 @@ async function dbAddMeal(userId, mealItem, slotKey = "lunch", dateStr = null) {
         u8arr[n] = bstr.charCodeAt(n);
       }
       const blob = new Blob([u8arr], { type: mime });
-      const uploadedUrl = await dbUploadMealPhoto(actualId, blob);
-      if (uploadedUrl) finalImageUrl = uploadedUrl;
+      const uploadedRef = await dbUploadMealPhoto(actualId, blob);
+      if (uploadedRef) finalImageUrl = uploadedRef;
     } catch (e) {
       console.warn("Storage upload notice:", e);
     }
@@ -2254,21 +2332,26 @@ async function dbDeleteMeal(mealId, userId = null) {
 }
 
 async function dbUploadMealPhoto(userId, fileOrBlob) {
-  const actualId = userId || dbGetCurrentUserId();
+  const session = await ensureAuthenticatedSession().catch(() => null);
+  const actualId = session?.user?.id || userId || dbGetCurrentUserId();
   const sb = getSupabaseClient();
 
-  if (sb && navigator.onLine) {
+  if (sb && navigator.onLine && session?.user?.id) {
     try {
-      const fileName = `${actualId}/${Date.now()}_scan.jpg`;
+      const folderId = session.user.id;
+      const fileName = `${folderId}/${Date.now()}_scan.jpg`;
       const { data, error } = await sb.storage.from("meal-photos").upload(fileName, fileOrBlob, {
         cacheControl: "3600",
         upsert: false,
       });
       if (!error && data?.path) {
-        const { data: publicUrlData } = sb.storage.from("meal-photos").getPublicUrl(data.path);
-        if (publicUrlData?.publicUrl) return publicUrlData.publicUrl;
+        const { data: signedData } = await sb.storage.from("meal-photos").createSignedUrl(data.path, 3600);
+        if (signedData?.signedUrl) {
+          _signedMealPhotoCache.set(data.path, { signedUrl: signedData.signedUrl, expiresAt: Date.now() + 3600 * 1000 });
+        }
+        return `storage://meal-photos/${data.path}`;
       }
-    } catch {}
+    } catch { }
   }
 
   // Persistent Local Photo Storage (Data URL)
@@ -3125,6 +3208,8 @@ if (typeof window !== "undefined") {
   window.dbAddMeal = dbAddMeal;
   window.dbDeleteMeal = dbDeleteMeal;
   window.dbUploadMealPhoto = dbUploadMealPhoto;
+window.resolveMealPhotoUrl = resolveMealPhotoUrl;
+window.extractMealPhotoStoragePath = extractMealPhotoStoragePath;
   window.dbGetWaterByDate = dbGetWaterByDate;
   window.dbLogWater = dbLogWater;
   window.dbSetDailyWater = dbSetDailyWater;

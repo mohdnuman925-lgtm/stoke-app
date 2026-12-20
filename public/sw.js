@@ -1,8 +1,20 @@
 // STOKE Service Worker (v1.4.1) - Dynamic 3D Anatomical Body Morph-Target Avatar
-const CACHE_NAME = 'stoke-shell-v64';
+const CACHE_NAME = 'stoke-shell-v65';
 const CORE_ASSETS = [
   './',
   './index.html',
+  './stoke_boot.js?v=1',
+  './stoke_vision_core.js?v=1',
+  './stoke_goals_core.js?v=1',
+  './stoke_theme.js?v=1',
+  './stoke_sw_reg.js?v=1',
+  './stoke_error_guard.js?v=1',
+  './stoke_supabase_core.js?v=1',
+  './stoke_exercises_core.js?v=1',
+  './stoke_youtube_core.js?v=1',
+  './stoke_app_core.js?v=1',
+  './download_boot.js?v=1',
+  './meal_vision_engine.js',
   './aurora_bg.js?v=5',
   './progression_engine.js?v=1',
   './social_squad.js?v=2',
@@ -65,7 +77,10 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('/weekly_wrapped.js') ||
     url.pathname.endsWith('/payment_client.js') ||
     url.pathname.endsWith('/payment_ui.js') ||
-    url.pathname.endsWith('/supabase_client.js')
+    url.pathname.endsWith('/supabase_client.js') ||
+    url.pathname.endsWith('/meal_vision_engine.js') ||
+    url.pathname.endsWith('/download_boot.js') ||
+    /\/stoke_[a-z0-9_]+\.js$/i.test(url.pathname)
   );
   if (event.request.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname === '/' || isLocalAppScript) {
     event.respondWith(
